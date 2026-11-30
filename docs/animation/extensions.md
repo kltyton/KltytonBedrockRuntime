@@ -160,7 +160,7 @@ When an `ObbGeometry` carries a `TriangleMesh`, segment queries use `MeshRayQuer
 
 ## Particle runtime and model particles
 
-The client particle runtime shares the eight target builds and reads ordinary resource-pack JSON. The same paths are used by 1.20.1, 1.21.1, 26.1.2 and 26.2:
+The client particle runtime shares all ten target builds and reads ordinary resource-pack JSON. The same paths are used by 1.20.1, 1.21.1, 26.1.2, 26.2 and 26.3:
 
 ```text
 assets/<namespace>/particle_definitions/<id>.json
@@ -405,6 +405,36 @@ GeckoLib 4 targets:
 
 - GeckoLib 4.8.4 (`1.20.1`): shared legacy geometry loader/model attachment plus `software.bernie.geckolib` animation adapters. `BakedGeoModel` is a record, `GeoBone` is mutable, and instance state is guarded by `GraphWorldBinding` with a weak world reference.
 - GeckoLib 4.9.2 (`1.21.1`): same GeckoLib 4 adapter family and world guard with the 1.21 vertex API.
-- GeckoLib 5.5.2 (`26.1.2`) and 5.5.3 (`26.2`): `com.geckolib` render-state, backend bone-snapshot composition, and the graph layer/composition mixin.
+- GeckoLib 5.5.2 (`26.1.2`), 5.5.3 (`26.2`), and 5.5.7 (`26.3`): `com.geckolib` render-state, backend bone-snapshot composition, and the graph layer/composition mixin.
 
-The eight target pins are unchanged. Exact dependency versions remain locked by target metadata for version-specific hooks. The adapters preserve native cubes, locators, logical bone names, controller callbacks, and capture/query data.
+All ten targets share common code and publish compatible dependency version ranges. The adapters preserve native cubes, locators, logical bone names, controller callbacks, and capture/query data.
+
+## `0.5.0-lite` Animation Runtime Subsystems
+
+Beyond the GeckoLib graph extension, `0.5.0-lite` adds pure-Java animation and pose-processing modules shared across client and server:
+
+### State machines and sync groups (`animation.statemachine`, `animation.sync`)
+
+- `StateMachineDefinition` / `StateMachineJsonParser` / `StateMachineRuntime` execute declarative state graphs with guarded parameter/trigger `TransitionCondition`s, `AnyState` (`"*"`) high-priority interrupts, mid-transition interruption, and linear or Hermite cross-fades.
+- `SyncGroupDefinition` / `SyncGroupRuntime` / `SyncMarker` lock normalized cycle phases across locomotion clips (e.g. `walk` ↔ `run` footstep markers) so cross-fades stay phase-aligned.
+
+### Inverse kinematics and bone constraints (`animation.ik`, `animation.constraint`)
+
+- `SkeletonPoseSpace` computes forward-kinematics bone world/model transforms and converts solved orientations back into ZYX Euler local rotations (`PoseBuffer.quaternionToEulerZYX`, independent of JOML version differences across 1.10.5 and 1.10.8).
+- `TwoBoneIkSolver`: analytical two-bone IK with pole-vector hint for arms and legs.
+- `FabrikSolver`: iterative multi-bone FABRIK chain solver for tails, tentacles, and multi-joint limbs.
+- `AimIkSolver`: weighted multi-bone look-at / aim solver with angle clamping.
+- `ConstraintPipeline` & `BoneConstraint`: post-pose Hinge, Swing-Twist, Parent, and Copy-Transform constraints.
+
+### Procedural modifiers and cross-rig retargeting (`animation.procedural`, `animation.retarget`)
+
+- `ProceduralPosePipeline` composes `SpringDamperBoneChain` (capes, ears, tails with teleport-spike clamping), `InertiaLagModifier`, and `FootLockProcessor`, and declares affected bones via `ModelConsumer.PROCEDURAL` so static Baked compilation preserves them.
+- `SkeletonProfile`, `RetargetMap` (`autoMatch` or explicit slot mapping), and `PoseRetargeter` transfer poses between heterogeneous skeletons with proportional root/translation scaling.
+
+### Tiered evaluation LOD (`animation.lod`)
+
+- `EvaluationLodPolicy` and `EntityLodScheduler` classify entities into `L0_FULL`, `L1_INTERPOLATED`, `L2_COARSE`, and `L3_DORMANT` based on distance, visibility, and combat-criticality (combat-active entities remain protected at `L0_FULL`).
+
+### Pure-Java Bedrock animation & Molang sampling (`model.bedrock`, `animation.playback`)
+
+- `BedrockGeometryParser` (topological parent-before-child bone sorting, locators, cubes), `BedrockAnimationParser`, `BedrockKeyframeTrack` (linear, step, Catmull-Rom, discontinuous `pre`/`post`), `BedrockMolangExpression` / `BedrockMolangContext` (powered by embedded `mochafloats`), `BedrockAnimationSampler`, `AnimationPlaybackClock`, and `KeyframeCrossingCollector` enable deterministic animation evaluation and timeline/sound/particle keyframe crossing on both dedicated servers and clients.

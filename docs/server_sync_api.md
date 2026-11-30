@@ -81,9 +81,17 @@ Worst-case event narrow phase is `O(P^2)` for `P` visible registered cubes. Loca
 
 ## Server Role / 服务端职责
 
-EN: `ServerObbStore` stores recent client model snapshots and previous bone transforms. `ObbServerGeometry` can raycast and run SAT against those immutable snapshots, and the server validates finite, invertible affine transforms, registered keys, entity tracking, snapshot radius, report budget and contact attributes. It does not replay GeckoLib animation or prove the model pose is genuine. Player attacks, interactions, mob attacks, and projectile hits are correlated only after their vanilla path occurs; Kltyton Bedrock Runtime does not create a second damage call.
+EN: KBR supports two complementary server geometry paths:
+1. **Client-assisted (`BoneHitboxEntity`)**: `ServerObbStore` stores recent client model snapshots and previous bone transforms. `ObbServerGeometry` can raycast and run SAT against those immutable snapshots, and the server validates finite, invertible affine transforms, registered keys, entity tracking, snapshot radius, report budget and contact attributes.
+2. **Server-authoritative (`ServerAnimatedEntity`, `0.5.0-lite`)**: Opted-in entities parse `.geo.json`/`.animation.json` directly on the server through `ServerBedrockAssetRegistry`, evaluate Molang, animation graphs/state machines, IK/constraints, procedural chains, optional XPBD ragdoll physics, and FK bone/locator matrices on server ticks (`ServerPoseEvaluator`), publish unified `ModelPoseSnapshot`s and OBBs into `ServerObbStore`, and fire authoritative skill, sound, particle, and instruction keyframes without requiring any client reporter.
 
-CN：`ServerObbStore` 保存最近的客户端模型快照和上一帧骨骼变换；`ObbServerGeometry` 可以在这些不可变快照上执行射线和 SAT，服务端校验有限且可逆的仿射矩阵、注册键、实体追踪、快照半径、上报预算与接触属性；仍不会重放 GeckoLib 动画，也不能证明模型姿态真实。玩家攻击、交互、Mob 攻击和投射物命中只在对应原版路径完成后关联部位；Kltyton Bedrock Runtime 不会再次调用伤害。
+Player attacks, interactions, mob attacks, and projectile hits are correlated only after their vanilla path occurs; Kltyton Bedrock Runtime does not create a second damage call.
+
+CN：KBR 同时支持两条互补的服务端几何路径：
+1. **客户端辅助路径（`BoneHitboxEntity`）**：`ServerObbStore` 保存最近的客户端模型快照和上一帧骨骼变换；`ObbServerGeometry` 可在这些不可变快照上执行射线与 SAT，服务端校验有限且可逆的仿射矩阵、注册键、实体追踪、快照半径、上报预算与接触属性。
+2. **服务端权威路径（`ServerAnimatedEntity`，`0.5.0-lite`）**：显式接入的实体可通过 `ServerBedrockAssetRegistry` 在服务端直接加载 `.geo.json`/`.animation.json`，在服务端 tick（`ServerPoseEvaluator`）上求值 MoLang、动画图/状态机、IK/约束、程序化链、可选 XPBD Ragdoll 物理及 FK 骨骼/Locator 世界矩阵，向 `ServerObbStore` 写入统一 `ModelPoseSnapshot` 与 OBB，并在无需任何客户端上报的前提下派发权威技能、音效、粒子与指令关键帧。
+
+玩家攻击、交互、Mob 攻击和投射物命中只在对应原版路径完成后关联部位；Kltyton Bedrock Runtime 不会再次调用伤害。
 
 ## Server Geometry Query / 服务端几何查询
 
@@ -100,7 +108,7 @@ ObbServerGeometry.raycast(entity, from, to).ifPresent(hit ->
         handlePart(hit.part().bone(), hit.distanceSqr()));
 ```
 
-This is a server query API over a client-produced pose. Without a rendering client or after the 40-tick freshness window, the optional snapshot is empty. / 这是“服务端查询客户端产出姿态”的 API；没有渲染客户端，或快照超过 40 tick 新鲜度窗口后，返回值为空。
+This query works for both client-assisted snapshots (within the 40-tick freshness window) and server-authoritative `ServerAnimatedEntity` snapshots (evaluated on server ticks without requiring a client). Use `ObbServerGeometry.poseSnapshot(entity)` to obtain the unified immutable `ModelPoseSnapshot` (including `PoseAuthoritySource.SERVER_EVALUATED` vs. `CLIENT_SYNCED` fallback, bone/locator world matrices, and bone world velocities). / 该查询同时适用于客户端辅助快照（40 tick 新鲜度窗口内）与服务端权威 `ServerAnimatedEntity` 快照（服务端 tick 直接求值，无需客户端）。调用 `ObbServerGeometry.poseSnapshot(entity)` 可获取统一的不可变 `ModelPoseSnapshot`（包含 `PoseAuthoritySource.SERVER_EVALUATED` 或 `CLIENT_SYNCED` 回退来源、骨骼与 Locator 世界矩阵以及骨骼世界速度）。
 
 EN: Reports require an entity tracked by the reporter and a registered bone. The server derives inverse matrices and broad-phase bounds itself, takes ATTACK and physical collision modes from server bone state, requires recent matching geometry for contacts, and applies a shared per-player tick budget. A short reporter lease prevents different clients mixing entity pose frames. Override `kltyton_bedrock_runtime$acceptObbReporter` to narrow reporters and `kltyton_bedrock_runtime$maxSnapshotRadius` for models exceeding the default 64-block radius. These constraints cannot prove a client-produced animation or contact is genuine.
 
@@ -248,11 +256,43 @@ For walkable slopes, the center-foot ray owns the support height. Corner samples
 
 ## Operational Limits / 运行边界
 
-- No rendering client means no fresh visual-model snapshots or client contact reports. / 没有客户端渲染时，不会产生新的视觉模型快照或接触报告。
-- In 26.2, a culled `BoneHitboxEntity` within 32 blocks is sampled to include its model bounds in culling. The sample runs model/layer callbacks with a private `SubmitNodeStorage`; its deferred draw tasks are not enqueued into the active frame. Vanilla distance and frustum checks still decide regular rendering using the expanded bounds. Beyond that range, only normally rendered cubes participate, except the local-player and projectile fallbacks below. Other versions keep their previous behavior. / 26.2 中，32 格内被视锥剔除的 `BoneHitboxEntity` 会单独采样，以便把模型边界计入剔除范围。采样通过私有 `SubmitNodeStorage` 运行模型和渲染层回调；其中的延迟绘制任务不会加入当前帧。原版距离与视锥检查仍依据扩展后的边界决定常规绘制。超过该范围后，除下述本地玩家与投射物回退外，仅通常渲染的 cube 参与。其他版本保持原有行为。
-- Contact events and rotating/animating collider updates remain snapshot-discrete. Local-player translational `HARD` movement now uses swept OBB SAT, but an OBB that rotates or teleports completely through another object between two model snapshots can still tunnel. / 接触事件以及旋转/动画碰撞体更新仍按快照离散执行；本地玩家平移 `HARD` 已使用 swept OBB SAT，但若某个 OBB 在两次模型快照间旋转或瞬移并完全穿过目标，仍可能发生穿透。
+- For client-assisted `BoneHitboxEntity` instances (without `ServerAnimatedEntity`), no rendering client means no fresh visual-model snapshots or client contact reports; opt into `ServerAnimatedEntity` when dedicated-server evaluation is required without client presence. / 仅使用客户端辅助路径（未实现 `ServerAnimatedEntity`）的实体在没有客户端渲染时不会产生新的视觉快照或接触报告；需要在无人在线的专用服独立求值时请接入 `ServerAnimatedEntity`。
+- In 26.2 and 26.3, a culled `BoneHitboxEntity` within 32 blocks is sampled to include its model bounds in culling. The sample runs model/layer callbacks with a private `SubmitNodeStorage`; its deferred draw tasks are not enqueued into the active frame. Vanilla distance and frustum checks still decide regular rendering using the expanded bounds. Beyond that range, only normally rendered cubes participate, except the local-player and projectile fallbacks below. Other versions keep their previous behavior. / 26.2 与 26.3 中，32 格内被视锥剔除的 `BoneHitboxEntity` 会单独采样，以便把模型边界计入剔除范围。采样通过私有 `SubmitNodeStorage` 运行模型和渲染层回调；其中的延迟绘制任务不会加入当前帧。原版距离与视锥检查仍依据扩展后的边界决定常规绘制。超过该范围后，除下述本地玩家与投射物回退外，仅通常渲染的 cube 参与。其他版本保持原有行为。
+- Contact events and rotating/animating collider updates remain snapshot-discrete. Local-player and server-entity translational `HARD` movement use swept OBB SAT, but an OBB that rotates or teleports completely through another object between two snapshots can still tunnel. / 接触事件以及旋转/动画碰撞体更新仍按快照离散执行；本地玩家与服务端实体的平移 `HARD` 移动已使用 swept OBB SAT，但若某个 OBB 在两次快照间旋转或瞬移并完全穿过目标，仍可能发生穿透。
 - When the player has registered body parts, first-person physics can use boxes with vanilla player-model proportions if the renderer did not submit a full player model. Third-person and remote players use the captured animated cubes. / 玩家已注册身体部位且第一人称渲染未提交完整模型时，物理系统可按原版玩家模型比例生成对应部位框。第三人称与远程玩家使用捕获的动画 cube。
 - Vanilla projectiles without traversable model cubes use their current AABB as a synthetic axis-aligned OBB attack source; target bones remain visual-model OBBs. / 无法遍历模型 cube 的原版投射物使用当前 AABB 作为合成轴对齐攻击 OBB，目标骨骼仍为视觉模型 OBB。
+
+## `0.5.0-lite` Server Runtime Extensions / `0.5.0-lite` 服务端扩展能力
+
+### Server-Authoritative Skeletal Evaluation & Keyframes / 服务端权威骨骼求值与关键帧
+
+EN: Implement `com.kltyton.bedrockruntime.api.server.pose.ServerAnimatedEntity` and register assets via datapacks (`data/<ns>/`) or `ServerBedrockAssetRegistry`. `ServerPoseEvaluator` ticks opted-in entities (respecting `EntityLodScheduler`), hot-swaps live animation clips across `/reload`, populates standard Bedrock Molang queries (`anim_time`, `life_time`, `ground_speed`, `is_moving`, `is_on_ground`, `health`, `head_x_rotation`, `head_y_rotation`, etc.), writes unified `ModelPoseSnapshot` + OBBs, and dispatches authoritative `SOUND`, `PARTICLE`, and `INSTRUCTION` keyframes (including `GeoKeyframeSkillEntity` windows) at post-FK locator/bone world coordinates.
+
+CN：实现 `com.kltyton.bedrockruntime.api.server.pose.ServerAnimatedEntity` 并通过数据包（`data/<ns>/`）或 `ServerBedrockAssetRegistry` 注册模型与动画。`ServerPoseEvaluator` 按 `EntityLodScheduler` 节拍推进求值，支持 `/reload` 后活体实体动画热更新，自动注入常用 MoLang 查询（`anim_time`、`life_time`、`ground_speed`、`is_moving`、`is_on_ground`、`health`、`head_x_rotation`、`head_y_rotation` 等），写入统一 `ModelPoseSnapshot` 与 OBB，并在 FK 解算后的精确 Locator/骨骼世界坐标派发权威 `SOUND`、`PARTICLE` 与 `INSTRUCTION`（含 `GeoKeyframeSkillEntity` 技能窗口）关键帧。
+
+### Spatial Indexing / OBB 空间索引
+
+EN: `ServerObbStore` maintains a dimension-scoped 3D `SpatialHashGrid` (`ObbSpatialWorldIndex`) for AABB and segment broadphase queries paired with refittable per-entity `ObbBvhTree` narrow-phase pruning, avoiding full-world scans as entity and bone counts grow.
+
+CN：`ServerObbStore` 按维度维护 3D `SpatialHashGrid`（`ObbSpatialWorldIndex`）执行 AABB 与线段粗筛，并配合可快速 `refit` 的实体级 `ObbBvhTree` 窄相剪枝，避免随实体与骨骼数量增长产生全图遍历开销。
+
+### Bone Sockets / 骨骼挂点
+
+EN: `BoneSockets` (`com.kltyton.bedrockruntime.api.socket`) lets mods define named `BoneSocketDefinition` transforms (`inheritPosition`, `inheritRotation`, `inheritScale`) on models or entities and attach `ENTITY`, `ITEM`, `SUB_MODEL`, or `PARTICLE` via `BoneSocketAttachment`. Entity passengers update on the server; item, sub-model, and particle visuals sync to clients through `BoneSocketSyncPayload` / `BoneSocketRenderSync` and render in world space.
+
+CN：`BoneSockets`（`com.kltyton.bedrockruntime.api.socket`）支持在模型或实体上定义命名 `BoneSocketDefinition`（可独立开关 `inheritPosition` / `inheritRotation` / `inheritScale`），通过 `BoneSocketAttachment` 挂载 `ENTITY`、`ITEM`、`SUB_MODEL` 与 `PARTICLE`。实体挂载在服务端驱动位姿，物品、子模型与粒子挂载通过 `BoneSocketSyncPayload` / `BoneSocketRenderSync` 同步至客户端并在世界空间渲染。
+
+### Server OBB Support, Mob Navigation & Carrying / 服务端 OBB 承托、原版生物寻路与承载
+
+EN: `ServerObbMovementSolver` (wired via `ServerEntityObbMovementMixin`) provides continuous swept OBB collision clipping, step-up, and `CARRIES_ENTITIES` platform displacement carrying for server-simulated mobs and entities. `WalkNodeEvaluatorMixin`, `PathNavigationMixin`, and `GroundPathNavigationMixin` integrate `AutoShapePathClassifier` and `MovingPlatformNavigationAdapter` so vanilla mobs pathfind onto and walk across `CompoundShape` ramps and OBB-only moving platforms.
+
+CN：`ServerObbMovementSolver`（经 `ServerEntityObbMovementMixin` 接入）为服务端模拟的原版生物与实体提供连续 swept OBB 碰撞裁剪、台阶抬升与 `CARRIES_ENTITIES` 移动甲板承载。`WalkNodeEvaluatorMixin`、`PathNavigationMixin` 与 `GroundPathNavigationMixin` 结合 `AutoShapePathClassifier` 与 `MovingPlatformNavigationAdapter`，让原版生物能够寻路并走上 `CompoundShape` 斜面与纯 OBB 支撑的移动平台。
+
+### Optional XPBD Ragdoll Physics / 可选 XPBD Ragdoll 物理
+
+EN: Implement `com.kltyton.bedrockruntime.api.ragdoll.RagdollEntity` (`RagdollMode.DISABLED`, `FULL`, `PARTIAL_POWERED`) and use `Ragdolls` (`setMaxActivePerLevel`, `applyImpulse`, `solver`, `reset`) to run per-entity XPBD rigid-body/joint simulation (`RagdollXpbdSolver` + `RagdollPoseBlender`) with world block/OBB collision probes, automatic sleep/wake thresholds, and hit-reaction pose blending.
+
+CN：实现 `com.kltyton.bedrockruntime.api.ragdoll.RagdollEntity`（`DISABLED` / `FULL` / `PARTIAL_POWERED`）并配合 `Ragdolls`（`setMaxActivePerLevel`、`applyImpulse`、`solver`、`reset`）启用可选的实体 XPBD 刚体/关节模拟（`RagdollXpbdSolver` + `RagdollPoseBlender`），支持世界方块/OBB 碰撞探测、自动休眠与冲量唤醒以及受击姿态混合。
 
 ## Protocol and limits / 协议与限制
 
