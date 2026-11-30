@@ -40,6 +40,13 @@ public final class ForgeParticlePlatform implements ParticlePlatform {
         if (commonInitialized) return;
         commonInitialized = true;
         ParticleForgeNetworking.register();
+        com.kltyton.bedrockruntime.socket.runtime.BoneSocketRenderSync.installBroadcaster((level, host, snapshot) -> {
+            var packet = new com.kltyton.bedrockruntime.network.payload.socket.BoneSocketSyncPayload(snapshot);
+            for (ServerPlayer player : level.getChunkSource().chunkMap.getPlayers(
+                    new ChunkPos(host.blockPosition()), false)) {
+                ParticleForgeNetworking.sendToPlayer(player, packet);
+            }
+        });
         MolangEntityStateTracker.install(new ForgeEntityStateSink());
         MinecraftForge.EVENT_BUS.addListener(this::playerLoggedIn);
         MinecraftForge.EVENT_BUS.addListener(this::startTracking);

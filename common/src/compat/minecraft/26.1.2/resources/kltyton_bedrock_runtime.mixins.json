@@ -22,7 +22,11 @@
         "combat.projectile.EntityHitResultMixin",
         "block.EntityCollisionMixin",
         "block.ShapesMixin",
-        "block.BlockStateShapeMixin"
+        "block.BlockStateShapeMixin",
+        "entity.navigation.WalkNodeEvaluatorMixin",
+        "entity.navigation.PathNavigationMixin",
+        "entity.navigation.GroundPathNavigationMixin",
+        "entity.collision.ServerEntityObbMovementMixin"
     ],
     "client": [
         "client.particle.query.ClientClockManagerQueryAccessor",
@@ -84,7 +88,8 @@
         "client.render.ItemLayerRenderStateMixin",
         "client.render.LivingEntityHeldItemMixin",
         "client.render.HeldItemOutlineMixin",
-        "client.render.BlockOutlineMixin"
+        "client.render.BlockOutlineMixin",
+        "client.render.LevelRendererBoneSocketMixin"
     ],
     "injectors": {
         "defaultRequire": 1

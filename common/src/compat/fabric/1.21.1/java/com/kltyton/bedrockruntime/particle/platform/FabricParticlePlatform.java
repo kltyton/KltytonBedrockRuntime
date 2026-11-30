@@ -51,6 +51,10 @@ public final class FabricParticlePlatform implements ParticlePlatform {
         ServerPlayNetworking.registerGlobalReceiver(EmitterSynchronizePacket.TYPE, (payload, context) ->
                 ParticleServerPacketHandler.handleSynchronize(context.player(), payload));
         ParticleNetwork.installServer(new FabricServerTransport());
+        com.kltyton.bedrockruntime.socket.runtime.BoneSocketRenderSync.installBroadcaster((level, host, snapshot) ->
+                ParticleNetwork.sendToTracking(level, host,
+                        new com.kltyton.bedrockruntime.network.payload.socket.BoneSocketSyncPayload(snapshot),
+                        player -> true));
         MolangEntityStateTracker.install(new FabricEntityStateSink());
         ServerPlayConnectionEvents.JOIN.register((listener, sender, server) ->
                 EmitterSynchronizePacket.syncSavedEmitters(listener.getPlayer()));
@@ -67,6 +71,9 @@ public final class FabricParticlePlatform implements ParticlePlatform {
         PayloadTypeRegistry.playS2C().register(EmitterRemovalPacket.TYPE, EmitterRemovalPacket.STREAM_CODEC);
         PayloadTypeRegistry.playS2C().register(EmitterSynchronizePacket.TYPE, EmitterSynchronizePacket.STREAM_CODEC);
         PayloadTypeRegistry.playS2C().register(MolangEntityStatePacketS2C.TYPE, MolangEntityStatePacketS2C.STREAM_CODEC);
+        PayloadTypeRegistry.playS2C().register(
+                com.kltyton.bedrockruntime.network.payload.socket.BoneSocketSyncPayload.TYPE,
+                com.kltyton.bedrockruntime.network.payload.socket.BoneSocketSyncPayload.STREAM_CODEC);
         PayloadTypeRegistry.playC2S().register(EmitterRemovalPacket.TYPE, EmitterRemovalPacket.STREAM_CODEC);
         PayloadTypeRegistry.playC2S().register(EmitterSynchronizePacket.TYPE, EmitterSynchronizePacket.STREAM_CODEC);
     }

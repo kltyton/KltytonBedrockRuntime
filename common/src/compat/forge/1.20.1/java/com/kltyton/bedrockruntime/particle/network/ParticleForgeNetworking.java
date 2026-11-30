@@ -61,6 +61,10 @@ public final class ParticleForgeNetworking {
                     }
                     context.get().setPacketHandled(true);
                 }).add();
+        CHANNEL.messageBuilder(com.kltyton.bedrockruntime.network.payload.socket.BoneSocketSyncPayload.class, 8, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(com.kltyton.bedrockruntime.network.payload.socket.BoneSocketSyncPayload::write)
+                .decoder(com.kltyton.bedrockruntime.network.payload.socket.BoneSocketSyncPayload::new)
+                .consumerMainThread(ParticleForgeNetworking::consumeClient).add();
     }
 
     private static void consumeClient(Object payload, Supplier<NetworkEvent.Context> context) {

@@ -42,6 +42,16 @@ public final class FabricParticlePlatform implements ParticlePlatform {
         ServerPlayNetworking.registerGlobalReceiver(EmitterSynchronizePacket.TYPE, (payload, player, responseSender) ->
                 ParticleServerPacketHandler.handleSynchronize(player, payload));
         MolangEntityStateTracker.install(new FabricEntityStateSink());
+        com.kltyton.bedrockruntime.socket.runtime.BoneSocketRenderSync.installBroadcaster((level, host, snapshot) -> {
+            var packet = new com.kltyton.bedrockruntime.network.payload.socket.BoneSocketSyncPayload(snapshot);
+            for (ServerPlayer player : level.getChunkSource().chunkMap.getPlayers(
+                    new ChunkPos(host.blockPosition()), false)) {
+                if (ServerPlayNetworking.canSend(player,
+                        com.kltyton.bedrockruntime.network.payload.socket.BoneSocketSyncPayload.TYPE)) {
+                    ServerPlayNetworking.send(player, packet);
+                }
+            }
+        });
         ServerPlayConnectionEvents.JOIN.register((listener, sender, server) ->
                 EmitterSynchronizePacket.syncSavedEmitters(listener.getPlayer()));
         ServerEntityEvents.ENTITY_LOAD.register(MolangEntityStateTracker::onEntityLoad);

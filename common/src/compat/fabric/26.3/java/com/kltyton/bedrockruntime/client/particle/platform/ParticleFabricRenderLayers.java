@@ -88,6 +88,9 @@ public final class ParticleFabricRenderLayers {
 
         ParticleRenderLayers.install(particleAdd, particleBlend, particleOpaque, particleAlpha,
                 terrainAdd, terrainBlend, terrainOpaque, terrainAlpha);
+        com.kltyton.bedrockruntime.client.render.gpu.RenderpearlGpuModelBackend.registerPipelines(
+                RenderPipelinesInvoker::kltyton_bedrock_runtime$register,
+                RenderPipelinesInvoker::kltyton_bedrock_runtime$register);
     }
 
     private static OitPipelineSet buildOitSet(String suffix, RenderPipeline.Snippet baseSnippet) {

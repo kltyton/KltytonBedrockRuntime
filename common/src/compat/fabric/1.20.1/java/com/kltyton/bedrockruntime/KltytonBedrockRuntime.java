@@ -33,6 +33,16 @@ public final class KltytonBedrockRuntime implements ModInitializer {
         KltytonBedrockRuntimeFabricEvents.register();
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTING.register(
                 server -> com.kltyton.bedrockruntime.api.block.shape.VanillaBlockShapes.initializeModBlocks());
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTED.register(
+                server -> com.kltyton.bedrockruntime.server.pose.ServerKeyframeEffectBridge.reloadDatapackAssets(
+                        server.getResourceManager()));
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.END_DATA_PACK_RELOAD.register(
+                (server, resourceManager, success) -> {
+                    if (success) {
+                        com.kltyton.bedrockruntime.server.pose.ServerKeyframeEffectBridge.reloadDatapackAssets(resourceManager);
+                    }
+                });
+        com.kltyton.bedrockruntime.server.pose.ServerKeyframeEffectCompat.install();
         ParticlePlatforms.installCommon(new FabricParticlePlatform());
         ParticleServerBootstrap.initializeCommon();
         KltytonBedrockRuntimeCommon.init();

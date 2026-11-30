@@ -125,7 +125,7 @@ public final class PoseTransition {
                 }
                 quaternionHermite(scratch.q0, scratch.q1, fromVelocity, toVelocity, i, durationSeconds,
                         h00, h10, h01, h11, scratch.blended);
-                scratch.blended.getEulerAnglesZYX(scratch.euler);
+                PoseBuffer.quaternionToEulerZYX(scratch.blended, scratch.euler);
                 out.setRotation(i, scratch.euler.x, scratch.euler.y, scratch.euler.z);
             } else {
                 out.clearRotation(i);

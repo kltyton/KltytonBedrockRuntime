@@ -73,5 +73,7 @@ public final class ParticleFabricRenderLayers {
 
         ParticleRenderLayers.install(particleAdd, particleBlend, particleOpaque, particleAlpha,
                 terrainAdd, terrainBlend, terrainOpaque, terrainAlpha);
+        com.kltyton.bedrockruntime.client.render.gpu.GpuModelBackend.registerPipelines(
+                com.kltyton.bedrockruntime.mixin.client.particle.RenderPipelinesInvoker::kltyton_bedrock_runtime$register);
     }
 }

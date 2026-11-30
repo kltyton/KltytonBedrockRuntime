@@ -79,6 +79,10 @@ public final class NeoForgeParticleClientPlatform implements ParticleClientPlatf
             PSClientPacketHandler.handleEmitterSynchronize(synchronize, context.player());
         } else if (payload instanceof MolangEntityStatePacketS2C state) {
             PSClientPacketHandler.handleMolangEntityState(state, context.player());
+        } else if (payload instanceof com.kltyton.bedrockruntime.network.payload.socket.BoneSocketSyncPayload sync) {
+            var level = Minecraft.getInstance().level;
+            long time = level == null ? 0L : level.getGameTime();
+            com.kltyton.bedrockruntime.socket.runtime.BoneSocketRenderSync.applyClientSnapshot(sync.snapshot(), time);
         } else {
             throw new IllegalArgumentException("Unhandled particle payload: " + payload.getClass().getName());
         }
@@ -127,6 +131,7 @@ public final class NeoForgeParticleClientPlatform implements ParticleClientPlatf
 
     private void loggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
         MolangParticleEngine.INSTANCE.removeAll();
+        com.kltyton.bedrockruntime.socket.runtime.BoneSocketRenderSync.clearClient();
         EmitterAttachHandler.clearEmitters();
         EmitterAttachHandler.ignoreRangeEmitters.clear();
         if (BedrockParticles.GECKOLIB_LOADED) {

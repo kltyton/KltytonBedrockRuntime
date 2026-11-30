@@ -178,9 +178,47 @@ public final class PoseBuffer {
 
     public void setRotationQuaternion(int index, Quaternionfc value) {
         Objects.requireNonNull(value, "value");
-        Vector3f euler = new Vector3f();
-        value.getEulerAnglesZYX(euler);
+        Vector3f euler = quaternionToEulerZYX(value, new Vector3f());
         setRotation(index, euler.x, euler.y, euler.z);
+    }
+
+    /**
+     * Exact, JOML-version-independent quaternion to intrinsic ZYX Euler angle conversion
+     * matching {@code rotationZYX(z, y, x)}. Avoids the JOML 1.10.5 {@code getEulerAnglesZYX}
+     * sign bug ({@code 0.5f - x*x + y*y}) shipped in Minecraft 1.20.1 and 1.21.1.
+     */
+    public static Vector3f quaternionToEulerZYX(Quaternionfc q, Vector3f dest) {
+        Objects.requireNonNull(q, "q");
+        Objects.requireNonNull(dest, "dest");
+        double x = q.x();
+        double y = q.y();
+        double z = q.z();
+        double w = q.w();
+        double lenSq = x * x + y * y + z * z + w * w;
+        if (lenSq <= 1.0E-12) {
+            return dest.set(0.0f, 0.0f, 0.0f);
+        }
+        if (Math.abs(lenSq - 1.0) > 1.0E-7) {
+            double inv = 1.0 / Math.sqrt(lenSq);
+            x *= inv;
+            y *= inv;
+            z *= inv;
+            w *= inv;
+        }
+        double sinp = 2.0 * (w * y - z * x);
+        double rx;
+        double ry;
+        double rz;
+        if (Math.abs(sinp) >= 1.0 - 1.0E-6) {
+            ry = Math.copySign(Math.PI * 0.5, sinp);
+            rx = 0.0;
+            rz = Math.atan2(2.0 * (w * z - x * y), 1.0 - 2.0 * (x * x + z * z));
+        } else {
+            ry = Math.asin(sinp);
+            rx = Math.atan2(2.0 * (w * x + y * z), 1.0 - 2.0 * (x * x + y * y));
+            rz = Math.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z));
+        }
+        return dest.set((float) rx, (float) ry, (float) rz);
     }
 
     public void setScale(int index, float x, float y, float z) {

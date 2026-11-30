@@ -78,6 +78,11 @@ public final class NeoForgeParticleClientPlatform implements ParticleClientPlatf
                 PSClientPacketHandler.handleEmitterSynchronize(payload, context.player()));
         event.register(MolangEntityStatePacketS2C.TYPE, (payload, context) ->
                 PSClientPacketHandler.handleMolangEntityState(payload, context.player()));
+        event.register(com.kltyton.bedrockruntime.network.payload.socket.BoneSocketSyncPayload.TYPE, (payload, context) -> {
+            var level = Minecraft.getInstance().level;
+            long time = level == null ? 0L : level.getGameTime();
+            com.kltyton.bedrockruntime.socket.runtime.BoneSocketRenderSync.applyClientSnapshot(payload.snapshot(), time);
+        });
     }
 
     private void registerSpriteSources(RegisterSpriteSourcesEvent event) {
@@ -120,6 +125,7 @@ public final class NeoForgeParticleClientPlatform implements ParticleClientPlatf
 
     private void loggingOut(ClientPlayerNetworkEvent.LoggingOut event) {
         MolangParticleEngine.INSTANCE.removeAll();
+        com.kltyton.bedrockruntime.socket.runtime.BoneSocketRenderSync.clearClient();
         EmitterAttachHandler.clearEmitters();
         EmitterAttachHandler.ignoreRangeEmitters.clear();
         if (BedrockParticles.GECKOLIB_LOADED) {

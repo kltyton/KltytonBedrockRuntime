@@ -14,16 +14,16 @@
 
 | Minecraft | 库版本 | 加载器 | Java | GeckoLib | 目标工程 |
 | --- | --- | --- | --- | --- | --- |
-| 26.3 | 0.4.5-lite | Fabric | 25 | 5.5.7 | [fabric-26.3](targets/fabric-26.3) |
-| 26.3 | 0.4.5-lite | NeoForge | 25 | 5.5.7 | [neoforge-26.3](targets/neoforge-26.3) |
-| 26.2 | 0.4.5-lite | Fabric | 25 | 5.5.3 | [fabric-26.2](targets/fabric-26.2) |
-| 26.2 | 0.4.5-lite | NeoForge | 25 | 5.5.3 | [neoforge-26.2](targets/neoforge-26.2) |
-| 26.1.2 | 0.4.5-lite | Fabric | 25 | 5.5.2 | [fabric-26.1.2](targets/fabric-26.1.2) |
-| 26.1.2 | 0.4.5-lite | NeoForge | 25 | 5.5.2 | [neoforge-26.1.2](targets/neoforge-26.1.2) |
-| 1.21.1 | 0.4.5-lite | Fabric | 21 | 4.9.2 | [fabric-1.21.1](targets/fabric-1.21.1) |
-| 1.21.1 | 0.4.5-lite | NeoForge | 21 | 4.9.2 | [neoforge-1.21.1](targets/neoforge-1.21.1) |
-| 1.20.1 | 0.4.5-lite | Fabric | 17 | 4.8.4 | [fabric-1.20.1](targets/fabric-1.20.1) |
-| 1.20.1 | 0.4.5-lite | Forge | 17 | 4.8.4 | [forge-1.20.1](targets/forge-1.20.1) |
+| 26.3 | 0.5.0-lite | Fabric | 25 | 5.5.7 | [fabric-26.3](targets/fabric-26.3) |
+| 26.3 | 0.5.0-lite | NeoForge | 25 | 5.5.7 | [neoforge-26.3](targets/neoforge-26.3) |
+| 26.2 | 0.5.0-lite | Fabric | 25 | 5.5.3 | [fabric-26.2](targets/fabric-26.2) |
+| 26.2 | 0.5.0-lite | NeoForge | 25 | 5.5.3 | [neoforge-26.2](targets/neoforge-26.2) |
+| 26.1.2 | 0.5.0-lite | Fabric | 25 | 5.5.2 | [fabric-26.1.2](targets/fabric-26.1.2) |
+| 26.1.2 | 0.5.0-lite | NeoForge | 25 | 5.5.2 | [neoforge-26.1.2](targets/neoforge-26.1.2) |
+| 1.21.1 | 0.5.0-lite | Fabric | 21 | 4.9.2 | [fabric-1.21.1](targets/fabric-1.21.1) |
+| 1.21.1 | 0.5.0-lite | NeoForge | 21 | 4.9.2 | [neoforge-1.21.1](targets/neoforge-1.21.1) |
+| 1.20.1 | 0.5.0-lite | Fabric | 17 | 4.8.4 | [fabric-1.20.1](targets/fabric-1.20.1) |
+| 1.20.1 | 0.5.0-lite | Forge | 17 | 4.8.4 | [forge-1.20.1](targets/forge-1.20.1) |
 
 GeckoLib 一列为最低版本，同一 Minecraft 版本的后续 GeckoLib 版本同样可用。
 
@@ -39,6 +39,11 @@ GeckoLib 一列为最低版本，同一 Minecraft 版本的后续 GeckoLib 版�
 - **服务端查询与同步**：`ObbServerGeometry` 提供近期模型姿态快照，包含变换、主轴、半尺寸和顶点；状态与扩展数据可同步和持久化。
 - **GeckoLib 关键帧技能**：支持单点 marker 与 `BEGIN/TICK/END/CANCEL` 窗口，在视锥外推进已追踪实体的时间轴，并在服务端去重上报。
 - **模型方块**：可选 OBB 或 AABB，由模型元素推导占位格，联动处理多格结构的放置、拆除与交互。
+- **服务端骨骼求值与权威关键帧**：通过 `ServerAnimatedEntity` 显式接入服务端 `.geo.json`/`.animation.json` 三路加载（数据包 `data/<ns>/`、Java API 与模组 JAR 内 `assets/<ns>/` 按需读取）、内建 `mochafloats` Molang 与 FK 世界矩阵求值，产出统一 `ModelPoseSnapshot`，并在服务端独立触发技能窗口、声音、粒子广播与指令关键帧。
+- **OBB 空间索引与多级求值 LOD**：维度级 3D 空间哈希网格（`SpatialHashGrid`）+ 可原地 refit 的实体内 `ObbBvhTree` 剪枝；配合带战斗防降级保护的多级 `EntityLodScheduler`（`L0_FULL` 至 `L3_DORMANT`）。
+- **动画状态机、同步组、IK、约束、程序化动画与重定向**：提供带参数守卫、打断与 `SyncGroupRuntime` 标记相位对齐的动画状态机；两骨解析 IK、多骨 FABRIK、Aim IK 与铰链/摆扭/父子/拷贝约束；弹簧阻尼链、惯性滞后与脚步锁地程序化层（`ModelConsumer.PROCEDURAL`）；以及跨骨架 `PoseRetargeter`。
+- **Bone Socket、原版寻路与可选 XPBD Ragdoll**：通用运行时 `BoneSockets` 支持将实体/物品/子模型/粒子挂载至骨骼或 Locator；原版 `WalkNodeEvaluator`/`PathNavigation` 兼容 `CompoundShape` 斜坡与 `CARRIES_ENTITIES` 移动 OBB 平台；按实体 opt-in 的 XPBD 多体 Ragdoll 物理支持方块/OBB 碰撞、休眠与局部受击混合。
+- **GPU 模型实例化、GPU 骨骼蒙皮与 OIT**：56 字节交错蒙皮网格、3×4 骨骼矩阵调色板与 64 字节逐实例合批器，全 10 目标提供原生 GPU 后端（26.3 Renderpearl Vulkan/GL + Wavelet OIT、26.2 Blaze3D `stepRate=1` + `TEXEL_BUFFER`、26.1.2/1.21.1/1.20.1 OpenGL 3.2 Core），检测到 Iris 等外部着色器包时自动安全回退。
 - **Bedrock 粒子与模型粒子：** 加载 `particle_definitions/*.json` 效果定义，通过源码内置的 mochafloats 运行时求值 Molang 表达式，并渲染 billboard 粒子或由原版 cube、GeckoLib 几何、`poly_mesh` 网格驱动的 `model_appearance` 模型粒子。
 
 ## 安装
@@ -49,7 +54,7 @@ GeckoLib 一列为最低版本，同一 Minecraft 版本的后续 GeckoLib 版�
 
 ## Maven 坐标
 
-0.4.5-lite 使用 `com.kltyton` Maven 组。公共 API 模块为 `kltyton_bedrock_runtime-common-<minecraft>`；各加载器模块为 `kltyton_bedrock_runtime-<loader>-<minecraft>`。加载器产物是运行时模组 JAR，common 产物提供编译期 API 类型。以 NeoForge 26.3 为例：
+0.5.0-lite 使用 `com.kltyton` Maven 组。公共 API 模块为 `kltyton_bedrock_runtime-common-<minecraft>`；各加载器模块为 `kltyton_bedrock_runtime-<loader>-<minecraft>`。加载器产物是运行时模组 JAR，common 产物提供编译期 API 类型。以 NeoForge 26.3 为例：
 
 ```groovy
 repositories {
@@ -63,8 +68,8 @@ repositories {
 }
 
 dependencies {
-    compileOnly 'com.kltyton:kltyton_bedrock_runtime-common-26.3:0.4.5-lite'
-    runtimeOnly 'com.kltyton:kltyton_bedrock_runtime-neoforge-26.3:0.4.5-lite'
+    compileOnly 'com.kltyton:kltyton_bedrock_runtime-common-26.3:0.5.0-lite'
+    runtimeOnly 'com.kltyton:kltyton_bedrock_runtime-neoforge-26.3:0.5.0-lite'
 }
 ```
 
@@ -253,7 +258,7 @@ Linux 或 macOS 使用 `./gradlew` 替代 `gradlew.bat`。产物位于各目标�
 
 ## 运行边界
 
-实体姿态和 GeckoLib marker 由客户端辅助提供。服务端验证追踪关系、注册键、有限几何、范围和上报预算；接入方仍须根据自己的服务端状态授权技能。这不构成完整的服务端动画模拟或反作弊系统。
+接入 `ServerAnimatedEntity` 的实体会在服务端权威求值骨骼姿态、OBB 快照与动画关键帧；仅依赖客户端采集 GeckoLib 或原版模型的实体仍采用客户端辅助同步，服务端验证追踪关系、注册键、有限几何、范围与上报预算，接入方仍须根据自身服务端状态授权技能。
 
 方块物理使用已打包的模型元素。客户端资源包、动画渲染器和特殊渲染流程不会自动改变服务端碰撞。这份静态模型数据不描述运行时变化的形状。
 

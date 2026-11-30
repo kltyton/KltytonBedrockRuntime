@@ -19,6 +19,7 @@ import com.kltyton.bedrockruntime.api.geckolib.skill.registration.GeoKeyframeSki
 import com.kltyton.bedrockruntime.api.geckolib.state.GeoObbAnimationState;
 import com.kltyton.bedrockruntime.api.geometry.query.ObbServerGeometry;
 import com.kltyton.bedrockruntime.network.payload.skill.GeoKeyframeSkillPayload;
+import com.kltyton.bedrockruntime.server.pose.ServerPoseEvaluator;
 import com.kltyton.bedrockruntime.server.sync.snapshot.ServerObbStore;
 import com.kltyton.bedrockruntime.server.network.ObbReportValidation;
 
@@ -26,10 +27,11 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import org.jetbrains.annotations.Nullable;
 
 /**
- * CN: 可信客户端 marker 的服务端注册分发、跨客户端去重和状态窗口生命周期管理器。
- * EN: Server registry dispatcher, cross-client deduplicator, and state-window lifecycle manager for trusted client markers.
+ * CN: 可信客户端与服务端权威 marker 的服务端注册分发、跨客户端去重和状态窗口生命周期管理器。
+ * EN: Server registry dispatcher, deduplicator, and state-window lifecycle manager for trusted client and authoritative server markers.
  */
 public final class GeoKeyframeSkillDispatcher {
     private static final long CROSS_CLIENT_OBSERVED_TOLERANCE = 4L;
@@ -43,9 +45,57 @@ public final class GeoKeyframeSkillDispatcher {
     private GeoKeyframeSkillDispatcher() {
     }
 
+    /**
+     * Authoritatively dispatches a server-evaluated animation keyframe marker without needing a client reporter.
+     */
+    public static synchronized void dispatchAuthoritative(ServerLevel level, GeoKeyframeSkillEntity entity,
+            String rawMarker, GeoObbAnimationState animationState, double markerTimeSeconds, double animationSpeed) {
+        Entity rawEntity = (Entity) entity;
+        if (rawEntity.isRemoved() || animationState == null || !animationState.active()
+                || !Double.isFinite(markerTimeSeconds) || markerTimeSeconds < 0.0
+                || !Double.isFinite(animationSpeed) || animationSpeed <= 0.0) {
+            return;
+        }
+        String marker = GeoKeyframeSkillRegistrar.normalizeMarker(rawMarker);
+        if (marker.isBlank()) {
+            return;
+        }
+        GeoKeyframeSkillRegistrar registrar = registrations(entity);
+        List<GeoKeyframeSkillRegistration> registrations = registrar.registrations();
+        if (registrations.stream().noneMatch(registration -> registration.beginMarker().equals(marker)
+                || registration.window() && registration.endMarker().equals(marker))) {
+            return;
+        }
+        long serverTick = level.getServer().getTickCount();
+        GeoKeyframeSkillPayload syntheticPayload = new GeoKeyframeSkillPayload(
+                rawEntity.getId(), serverTick, level.getGameTime(),
+                marker, animationState, markerTimeSeconds, animationSpeed);
+
+        for (GeoKeyframeSkillRegistration registration : registrations) {
+            if (registration.window() && registration.endMarker().equals(marker)) {
+                endWindow(level, entity, registration, null, syntheticPayload, marker);
+            }
+        }
+        for (GeoKeyframeSkillRegistration registration : registrations) {
+            if (!registration.beginMarker().equals(marker)) {
+                continue;
+            }
+            if (registration.window()) {
+                beginWindow(level, entity, registration, null, syntheticPayload, marker);
+            } else {
+                dispatch(entity, registration, context(
+                        null, rawEntity, registration.skillId(), marker,
+                        GeoKeyframeSkillPhase.POINT, syntheticPayload, animationState));
+            }
+        }
+    }
+
     public static synchronized void handle(GeoKeyframeSkillPayload payload, ServerPlayer reporter) {
         ServerLevel level = (ServerLevel) reporter.level();
         Entity rawEntity = level.getEntity(payload.entityId());
+        if (rawEntity == null || ServerPoseEvaluator.isServerAuthoritative(rawEntity)) {
+            return;
+        }
         if (!(rawEntity instanceof GeoKeyframeSkillEntity entity)
                 || !ObbReportValidation.canReport(reporter, rawEntity)
                 || !ServerObbStore.isReporter(rawEntity, reporter)
@@ -121,8 +171,9 @@ public final class GeoKeyframeSkillDispatcher {
             ActiveWindow active = entry.getValue();
             if (ACTIVE_WINDOWS.get(entry.getKey()) != active) { continue; }
             Entity rawEntity = active.entity;
-            if (rawEntity.isRemoved() || active.reporter.isRemoved()
-                    || rawEntity.level() != active.reporter.level()
+            boolean reporterInvalid = active.reporter != null
+                    && (active.reporter.isRemoved() || rawEntity.level() != active.reporter.level());
+            if (rawEntity.isRemoved() || reporterInvalid
                     || !rawEntity.level().dimension().toString().equals(active.levelId)
                     || !(rawEntity instanceof GeoKeyframeSkillEntity entity)
                     || serverTick - active.openedServerTick > MAX_WINDOW_LIFETIME) {

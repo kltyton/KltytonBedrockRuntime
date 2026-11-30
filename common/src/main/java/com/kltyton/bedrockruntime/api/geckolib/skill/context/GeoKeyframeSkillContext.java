@@ -17,13 +17,14 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 /**
- * CN: 服务端关键帧技能回调的完整上下文，包括客户端动画时钟和最近的逐骨骼 OBB 姿态。
- * EN: Full server keyframe-skill context, including the client animation clock and latest per-bone OBB pose.
+ * CN: 服务端关键帧技能回调的完整上下文，包括客户端或服务端权威动画时钟和最近的逐骨骼 OBB 姿态。
+ * EN: Full server keyframe-skill context, including client or server-authoritative animation clock and latest per-bone OBB pose.
  */
 public record GeoKeyframeSkillContext(
-        ServerPlayer reporter,
+        @Nullable ServerPlayer reporter,
         Entity entity,
         String skillId,
         String marker,
@@ -41,7 +42,6 @@ public record GeoKeyframeSkillContext(
         Optional<ObbEntityGeometrySnapshot> geometrySnapshot) {
 
     public GeoKeyframeSkillContext {
-        Objects.requireNonNull(reporter, "reporter");
         Objects.requireNonNull(entity, "entity");
         skillId = skillId == null ? "" : skillId;
         marker = marker == null ? "" : marker;
@@ -50,6 +50,14 @@ public record GeoKeyframeSkillContext(
         entityPosition = entityPosition == null ? entity.position() : entityPosition;
         entityVelocity = entityVelocity == null ? entity.getDeltaMovement() : entityVelocity;
         geometrySnapshot = geometrySnapshot == null ? Optional.empty() : geometrySnapshot;
+    }
+
+    public boolean isServerAuthoritative() {
+        return reporter == null;
+    }
+
+    public Optional<ServerPlayer> optionalReporter() {
+        return Optional.ofNullable(reporter);
     }
 
     public ServerLevel level() {

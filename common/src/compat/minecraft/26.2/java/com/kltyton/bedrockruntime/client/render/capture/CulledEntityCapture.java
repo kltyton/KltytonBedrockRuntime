@@ -1,5 +1,7 @@
 package com.kltyton.bedrockruntime.client.render.capture;
 
+import com.kltyton.bedrockruntime.animation.lod.EntityLodScheduler;
+import com.kltyton.bedrockruntime.animation.lod.EvaluationLodTier;
 import com.kltyton.bedrockruntime.api.entity.BoneHitboxEntity;
 import com.kltyton.bedrockruntime.client.selection.model.VisualPartId;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -12,17 +14,21 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-/** Samples nearby culled models without sending their deferred draw tasks to the renderer. */
+/** Samples nearby culled models without sending their deferred draw tasks to the renderer, gated by LOD tier. */
 public final class CulledEntityCapture {
-    private static final double CAPTURE_RANGE_SQR = 32.0 * 32.0;
-
     private CulledEntityCapture() { }
 
     public static AABB extendCullingBounds(AABB original, Entity entity, Frustum frustum,
             double cameraX, double cameraY, double cameraZ) {
         if (!(entity instanceof BoneHitboxEntity)
-                || entity.distanceToSqr(cameraX, cameraY, cameraZ) > CAPTURE_RANGE_SQR
                 || original.hasNaN() || original.getSize() == 0.0 || frustum.isVisible(original)) {
+            return original;
+        }
+        EvaluationLodTier tier = EntityLodScheduler.clientTier(entity, cameraX, cameraY, cameraZ, false);
+        if (tier == EvaluationLodTier.L3_DORMANT) {
+            return original;
+        }
+        if (tier.tickInterval() > 1 && ((entity.tickCount + Math.abs(entity.getId())) % tier.tickInterval()) != 0) {
             return original;
         }
 
@@ -35,8 +41,11 @@ public final class CulledEntityCapture {
         Minecraft minecraft = Minecraft.getInstance();
         ClientLevel level = minecraft.level;
         if (!(entity instanceof BoneHitboxEntity) || entity.isRemoved()
-                || level == null || entity.level() != level
-                || entity.distanceToSqr(cameraX, cameraY, cameraZ) > CAPTURE_RANGE_SQR) {
+                || level == null || entity.level() != level) {
+            return null;
+        }
+        EvaluationLodTier tier = EntityLodScheduler.clientTier(entity, cameraX, cameraY, cameraZ, false);
+        if (tier == EvaluationLodTier.L3_DORMANT) {
             return null;
         }
         return ModelBoundsCapture.getOrSample(level, entity,

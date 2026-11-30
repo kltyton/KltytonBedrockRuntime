@@ -23,7 +23,11 @@
         "block.ShapesMixin",
         "block.BlockStateShapeMixin",
         "server.ChunkMapAccessor",
-        "server.TrackedEntityAccessor"
+        "server.TrackedEntityAccessor",
+        "entity.navigation.WalkNodeEvaluatorMixin",
+        "entity.navigation.PathNavigationMixin",
+        "entity.navigation.GroundPathNavigationMixin",
+        "entity.collision.ServerEntityObbMovementMixin"
     ],
     "client": [
         "client.particle.query.DeltaTrackerQueryAccessor",
@@ -84,7 +88,8 @@
         "client.render.ItemRendererCaptureMixin",
         "client.render.PlayerRendererAccessor",
         "client.render.GeoControllerClockMixin",
-        "client.render.GeoEntityOverlayMixin"
+        "client.render.GeoEntityOverlayMixin",
+        "client.render.LevelRendererBoneSocketMixin"
     ],
     "injectors": {
         "defaultRequire": 1

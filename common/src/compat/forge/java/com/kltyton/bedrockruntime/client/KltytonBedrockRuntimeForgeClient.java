@@ -33,6 +33,7 @@ public final class KltytonBedrockRuntimeForgeClient {
     public static void register(IEventBus modEventBus) {
         ParticleClientPlatforms.install(new ForgeParticleClientPlatform(modEventBus));
         ParticleClientBootstrap.initializeClient();
+        com.kltyton.bedrockruntime.client.render.gpu.GpuModelBackend.install();
         KltytonBedrockRuntimeForgeGeckoClient.registerEvents();
         BoneHitboxNetworking.setClientSelectionSender(payload -> sendToServerWhenConnected(payload));
         BoneHitboxNetworking.setClientEntityPartsSender(payload -> sendToServerWhenConnected(payload));

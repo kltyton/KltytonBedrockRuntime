@@ -186,7 +186,7 @@ public final class PoseBlender {
                         out.setRotation(i, 0.0f, 0.0f, 0.0f);
                     } else {
                         scratch.qAccum.normalize();
-                        scratch.qAccum.getEulerAnglesZYX(scratch.euler);
+                        PoseBuffer.quaternionToEulerZYX(scratch.qAccum, scratch.euler);
                         out.setRotation(i, scratch.euler.x, scratch.euler.y, scratch.euler.z);
                     }
                 } else {
@@ -248,7 +248,7 @@ public final class PoseBlender {
                         bindRotY(binding, i),
                         bindRotX(binding, i));
                 Quaternionf blended = scratch.qIdentity.nlerp(scratch.qa, w, scratch.qBlend);
-                blended.getEulerAnglesZYX(scratch.euler);
+                PoseBuffer.quaternionToEulerZYX(blended, scratch.euler);
                 out.setRotation(i, scratch.euler.x, scratch.euler.y, scratch.euler.z);
             } else {
                 out.clearRotation(i);
@@ -378,7 +378,7 @@ public final class PoseBlender {
                         bindRotX(to.binding(), index));
             }
             Quaternionf blended = scratch.qa.nlerp(scratch.qb, w, scratch.qBlend);
-            blended.getEulerAnglesZYX(scratch.euler);
+            PoseBuffer.quaternionToEulerZYX(blended, scratch.euler);
             out.setRotation(index, scratch.euler.x, scratch.euler.y, scratch.euler.z);
         }
 

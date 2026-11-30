@@ -88,5 +88,8 @@ public final class ParticleNeoForgeRenderLayers {
 
         ParticleRenderLayers.install(particleAdd, particleBlend, particleOpaque, particleAlpha,
                 terrainAdd, terrainBlend, terrainOpaque, terrainAlpha);
+        com.kltyton.bedrockruntime.client.render.gpu.RenderpearlGpuModelBackend.registerPipelines(
+                event::registerPipeline,
+                event::registerOitPipelineSet);
     }
 }

@@ -49,6 +49,15 @@ public final class KltytonBedrockRuntime {
         eventBus.addListener(KltytonBedrockRuntime::registerPayloads);
         NeoForge.EVENT_BUS.addListener(KltytonBedrockRuntime::interactEntity);
         NeoForge.EVENT_BUS.addListener(KltytonBedrockRuntime::serverTick);
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.server.ServerStartedEvent event) ->
+                com.kltyton.bedrockruntime.server.pose.ServerKeyframeEffectBridge.reloadDatapackAssets(
+                        event.getServer().getResourceManager()));
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.OnDatapackSyncEvent event) -> {
+            if (event.getPlayer() == null) {
+                com.kltyton.bedrockruntime.server.pose.ServerKeyframeEffectBridge.reloadDatapackAssets(
+                        event.getPlayerList().getServer().getResourceManager());
+            }
+        });
         NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.event.server.ServerStoppingEvent event) ->
                 com.kltyton.bedrockruntime.server.sync.ObbServerLifecycle.clear());
         if (FMLEnvironment.getDist() == Dist.CLIENT) {
@@ -56,6 +65,7 @@ public final class KltytonBedrockRuntime {
         }
         eventBus.addListener((net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent event) ->
                 event.enqueueWork(com.kltyton.bedrockruntime.api.block.shape.VanillaBlockShapes::initializeModBlocks));
+        com.kltyton.bedrockruntime.server.pose.ServerKeyframeEffectCompat.install();
         KltytonBedrockRuntimeCommon.init();
     }
 

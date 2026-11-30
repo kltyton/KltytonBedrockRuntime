@@ -87,6 +87,10 @@ public final class ForgeParticleClientPlatform implements ParticleClientPlatform
                         new EmitterSynchronizePacket(synchronize.id(), synchronize.tag()), Minecraft.getInstance().player);
             } else if (payload instanceof MolangEntityStatePacketS2C state) {
                 PSClientPacketHandler.handleMolangEntityState(state, Minecraft.getInstance().player);
+            } else if (payload instanceof com.kltyton.bedrockruntime.network.payload.socket.BoneSocketSyncPayload sync) {
+                var level = Minecraft.getInstance().level;
+                long time = level == null ? 0L : level.getGameTime();
+                com.kltyton.bedrockruntime.socket.runtime.BoneSocketRenderSync.applyClientSnapshot(sync.snapshot(), time);
             }
             context.get().setPacketHandled(true);
         }));

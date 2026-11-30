@@ -31,6 +31,7 @@ public final class KltytonBedrockRuntimeFabricClient implements ClientModInitial
     public void onInitializeClient() {
         ParticleClientPlatforms.install(new FabricParticleClientPlatform());
         ParticleClientBootstrap.initializeClient();
+        com.kltyton.bedrockruntime.client.render.gpu.GpuModelBackend.install();
         net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents.CLIENT_STARTED.register(
                 client -> com.kltyton.bedrockruntime.api.block.shape.VanillaBlockShapes.initializeModBlocks());
         BoneHitboxNetworking.setClientSelectionSender(payload -> {

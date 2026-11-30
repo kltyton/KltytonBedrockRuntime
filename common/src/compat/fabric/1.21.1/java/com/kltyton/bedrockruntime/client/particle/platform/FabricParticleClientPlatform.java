@@ -87,6 +87,13 @@ public final class FabricParticleClientPlatform implements ParticleClientPlatfor
                 context.client().execute(() -> PSClientPacketHandler.handleEmitterSynchronize(payload, context.player())));
         ClientPlayNetworking.registerGlobalReceiver(MolangEntityStatePacketS2C.TYPE, (payload, context) ->
                 context.client().execute(() -> PSClientPacketHandler.handleMolangEntityState(payload, context.player())));
+        ClientPlayNetworking.registerGlobalReceiver(
+                com.kltyton.bedrockruntime.network.payload.socket.BoneSocketSyncPayload.TYPE, (payload, context) ->
+                context.client().execute(() -> {
+                    var level = context.client().level;
+                    long time = level == null ? 0L : level.getGameTime();
+                    com.kltyton.bedrockruntime.socket.runtime.BoneSocketRenderSync.applyClientSnapshot(payload.snapshot(), time);
+                }));
     }
 
     private static void tick() {
@@ -113,6 +120,7 @@ public final class FabricParticleClientPlatform implements ParticleClientPlatfor
 
     private static void clearClientState() {
         MolangParticleEngine.INSTANCE.removeAll();
+        com.kltyton.bedrockruntime.socket.runtime.BoneSocketRenderSync.clearClient();
         EmitterAttachHandler.clearEmitters();
         EmitterAttachHandler.ignoreRangeEmitters.clear();
         if (BedrockParticles.GECKOLIB_LOADED) {

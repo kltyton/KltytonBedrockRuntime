@@ -42,12 +42,25 @@ The common build selects the shared, Minecraft family/version, optional `post_1_
 - `api.geckolib.state`: public animation snapshot value / 公共动画快照值。
 - `api.geckolib.skill.entity|context|handler|registration|event`: Gecko keyframe skill contract, lifecycle context, handlers, registrations, and global events / Gecko 关键帧技能契约、生命周期上下文、处理器、注册与全局事件。
 - `api.animation`: explicit `GraphAnimatable` opt-in for animation-graph entities / 动画图实体的显式 `GraphAnimatable` 接入契约。
-- `api.geometry.snapshot|query`: immutable server-readable entity/part snapshots and query entrypoints / 服务端可读的不可变实体/部位快照与查询入口。
+- `api.geometry.snapshot|query`: immutable server-readable entity/part snapshots, full `ModelPoseSnapshot` (with `PoseAuthoritySource`), and BVH/spatial-hash accelerated query entrypoints / 服务端可读的不可变实体/部位快照、完整 `ModelPoseSnapshot`（含来源标注）与空间索引加速查询入口。
+- `api.server.pose`: opt-in `ServerAnimatedEntity` contract and `ServerPoseAuthorityMode` for server-side skeletal evaluation / 服务端骨骼姿态求值的显式 `ServerAnimatedEntity` 接入契约与权威模式。
+- `api.socket`: runtime `BoneSocketDefinition`, `BoneSocketAttachment`, and `BoneSockets` query/attach entrypoint / 运行时通用骨骼挂接槽定义、附着项与查询入口。
+- `api.ragdoll`: opt-in `RagdollEntity`, `RagdollMode`, and `Ragdolls` budget/impulse controls / 可选 Ragdoll 实体契约、模式与算力预算/冲量控制。
 - `api.entity`, `api.event`: opt-in entity contract and loader-neutral events / 实体接入契约与 loader 无关事件。
 
 ## Runtime / 运行时
 
 - `geometry.obb`: OBB transforms, discrete SAT, surface queries, and continuous sweep SAT / OBB 变换、离散 SAT、表面查询与连续 sweep SAT。
+- `geometry.spatial`: uniform 3D `SpatialHashGrid`, refittable per-entity `ObbBvhTree`, and dimension-scoped `ObbSpatialWorldIndex` / 三维空间哈希网格、可原地 refit 的实体 OBB BVH 与维度空间索引。
+- `model.bedrock`, `model.registry`: server-safe `.geo.json`/`.animation.json` parsers, embedded `mochafloats` Molang evaluator, and three-layer `ServerBedrockAssetRegistry` (datapack, programmatic, and mod-JAR `assets/` fallback) / 服务端安全 `.geo.json`/`.animation.json` 解析器、内建 Molang 求值与三路资产注册表。
+- `animation.playback`: deterministic `AnimationPlaybackClock`, `BedrockAnimationSampler`, and `KeyframeCrossingCollector` / 确定性动画时钟、Bedrock 采样器与关键帧跨越收集器。
+- `animation.statemachine`, `animation.sync`: `StateMachineDefinition`/`StateMachineRuntime` with guarded transitions, interrupts, and `SyncGroupRuntime` phase/marker locking / 带守卫、打断与同步组相位对齐的动画状态机。
+- `animation.ik`, `animation.constraint`: analytical `TwoBoneIkSolver`, multi-bone `FabrikSolver`, `AimIkSolver`, and hinge/swing-twist/copy/parent/aim `ConstraintPipeline` / 两骨解析 IK、FABRIK、瞄准 IK 与骨骼约束管线。
+- `animation.procedural`, `animation.retarget`, `animation.lod`: spring-damper chains, inertia lag, foot locking (`ModelConsumer.PROCEDURAL`), cross-rig `PoseRetargeter`, and combat-protected multi-tier `EntityLodScheduler` / 弹簧阻尼链、惯性滞后、脚步锁地、跨骨架动画重定向与分级 LOD 调度器。
+- `socket.runtime`: world-space Bone Socket resolver and server-tick entity attachment sync / 世界空间骨骼挂接解析与服务端实体附着同步。
+- `physics.ragdoll`, `server.physics.ragdoll`: pure-Java XPBD articulated ragdoll solver, pose blender, and world block/OBB contact probe / 纯 Java XPBD 多体布娃娃求解器、姿态混合器与世界碰撞桥。
+- `server.pose`, `server.navigation`: `ServerPoseEvaluator`, `ServerSkeletonRuntime`, authoritative keyframe sound/particle/skill bridge, and vanilla `WalkNodeEvaluator`/`PathNavigation` adapters for `CompoundShape` ramps and `CARRIES_ENTITIES` moving platforms / 服务端骨骼求值器、权威关键帧分发桥，以及原版寻路对复杂凸面与移动平台的适配。
+- `client.render.gpu.skinning`, `client.render.gpu.instancing`, `client.render.gpu`: 56B interleaved `SkinnedMeshCompiler`, 3x4 `BoneMatrixPaletteBuilder`, 64B `InstanceData` batcher with shaderpack conflict fallback, and versioned backends (`RenderpearlGpuModelBackend` with OIT on 26.3, Blaze3D `stepRate=1` on 26.2, and LWJGL OpenGL 3.3 Core on 26.1.2/1.21.1/1.20.1) / GPU 蒙皮网格编译、骨骼调色板、64 字节逐实例合批与全版本原生 GPU 后端。
 - `client.geometry.bounds`: captured visual-cube bounds / 捕获的视觉 cube 边界。
 - `client.selection.model`, `client.selection.service`: selection values and orchestration / 选择数据与编排服务。
 - `client.render.item`: hand/item-layer capture and first-person world-held pose extraction / 手臂、物品层捕获与第一人称世界持物姿态提取。

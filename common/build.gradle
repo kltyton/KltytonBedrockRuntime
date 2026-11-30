@@ -87,6 +87,11 @@ sourceSets {
 }
 tasks.named('compileJava', JavaCompile) { setSource(javaSourceTrees + [constants]) }
 tasks.named('compileTestJava', JavaCompile) { source new File(commonRoot, 'src/test/java') }
+tasks.withType(Test).configureEach {
+    if (it.hasProperty('failOnNoDiscoveredTests')) {
+        it.failOnNoDiscoveredTests = false
+    }
+}
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
     options.release = rootProject.property('java_version') as int

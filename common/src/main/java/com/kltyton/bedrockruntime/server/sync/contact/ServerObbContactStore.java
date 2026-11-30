@@ -24,6 +24,7 @@ import com.kltyton.bedrockruntime.api.entity.BoneHitboxEntity;
 import com.kltyton.bedrockruntime.api.state.runtime.ObbBoneState;
 import com.kltyton.bedrockruntime.network.payload.contact.ObbContactReportPayload;
 import com.kltyton.bedrockruntime.server.collision.contact.BoneHitboxCollisionHooks;
+import com.kltyton.bedrockruntime.server.collision.movement.ServerObbMovementSolver;
 import com.kltyton.bedrockruntime.server.collision.solver.ObbSequentialImpulseSolver;
 import com.kltyton.bedrockruntime.server.combat.attack.BoneHitboxContactAttackHooks;
 
@@ -414,6 +415,12 @@ public final class ServerObbContactStore {
             manifold.normalImpulse = 0.0;
             return;
         }
+        if (ServerObbMovementSolver.isSupportedBy(active.first, active.second)
+                || ServerObbMovementSolver.isSupportedBy(active.second, active.first)) {
+            manifold.normalImpulse = 0.0;
+            applyCarrying(active, serverTick);
+            return;
+        }
 
         double firstInverseMass = inverseMass(active.first);
         double secondInverseMass = inverseMass(active.second);
@@ -606,6 +613,9 @@ public final class ServerObbContactStore {
             return false;
         }
         ServerObbStore.PartMotion partMotion = motionResult.get();
+        if (ServerObbMovementSolver.wasCarriedAt(passenger, carrier, partMotion.snapshotGameTime())) {
+            return true;
+        }
         CarryKey key = new CarryKey(
                 carrier.level().dimension().toString(),
                 carrier.getUUID(),

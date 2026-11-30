@@ -59,6 +59,10 @@ public final class NeoForgeParticlePlatform implements ParticlePlatform {
         commonInitialized = true;
         eventBus.addListener(this::registerPayloads);
         ParticleNetwork.installServer(new NeoServerTransport());
+        com.kltyton.bedrockruntime.socket.runtime.BoneSocketRenderSync.installBroadcaster((level, host, snapshot) ->
+                ParticleNetwork.sendToTracking(level, host,
+                        new com.kltyton.bedrockruntime.network.payload.socket.BoneSocketSyncPayload(snapshot),
+                        player -> true));
         MolangEntityStateTracker.install(new NeoEntityStateSink());
         NeoForge.EVENT_BUS.addListener(this::playerLoggedIn);
         NeoForge.EVENT_BUS.addListener(this::startTracking);
@@ -85,8 +89,11 @@ public final class NeoForgeParticlePlatform implements ParticlePlatform {
                 .playBidirectional(EmitterSynchronizePacket.TYPE, EmitterSynchronizePacket.STREAM_CODEC,
                         (payload, context) -> ParticleServerPacketHandler.handleSynchronize((ServerPlayer) context.player(), payload),
                         null);
-        event.registrar("1").optional().playToClient(MolangEntityStatePacketS2C.TYPE,
-                MolangEntityStatePacketS2C.STREAM_CODEC);
+        event.registrar("1").optional()
+                .playToClient(MolangEntityStatePacketS2C.TYPE, MolangEntityStatePacketS2C.STREAM_CODEC)
+                .playToClient(
+                        com.kltyton.bedrockruntime.network.payload.socket.BoneSocketSyncPayload.TYPE,
+                        com.kltyton.bedrockruntime.network.payload.socket.BoneSocketSyncPayload.STREAM_CODEC);
     }
 
     private void playerLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
