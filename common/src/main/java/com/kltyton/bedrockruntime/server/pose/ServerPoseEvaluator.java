@@ -274,11 +274,8 @@ public final class ServerPoseEvaluator {
         List<GeoObbAnimationState> animStates = runtime.animationStates();
         GeoObbAnimationState primaryAnim = animStates.isEmpty() ? GeoObbAnimationState.NONE : animStates.get(0);
 
-        // 6. Push authoritative snapshot into ServerObbStore, spatial index, and pose history buffer.
-        List<ServerObbStore.ServerObbPart> activeObbParts =
-                com.kltyton.bedrockruntime.server.destruction.DestructibleModelParts.filterActiveParts(
-                        entity.getUUID(), fk.obbParts());
-        ServerObbStore.updateFromServer(level, entity, primaryAnim, animStates, activeObbParts);
+        // 6. Push authoritative snapshot into ServerObbStore (which owns active destruction filtering & spatial index).
+        ServerObbStore.updateFromServer(level, entity, primaryAnim, animStates, fk.obbParts());
         if (entity instanceof GeoBoneHitboxEntity geo) {
             geo.kltyton_bedrock_runtime$geoUpdateAnimationStates(animStates);
         }

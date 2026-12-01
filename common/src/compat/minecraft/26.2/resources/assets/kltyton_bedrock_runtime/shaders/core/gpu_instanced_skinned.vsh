@@ -6,7 +6,9 @@
 #moj_import <minecraft:fog.glsl>
 #moj_import <minecraft:dynamictransforms.glsl>
 #moj_import <minecraft:projection.glsl>
+#ifndef EMISSIVE
 #moj_import <minecraft:sample_lightmap.glsl>
+#endif
 
 in vec3 Position;
 in vec3 Normal;

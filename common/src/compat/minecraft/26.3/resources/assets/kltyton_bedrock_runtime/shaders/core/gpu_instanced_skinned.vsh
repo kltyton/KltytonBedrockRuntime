@@ -1,11 +1,15 @@
 #version 330
 #extension GL_ARB_separate_shader_objects : require
 
+#if defined(PER_FACE_LIGHTING) || !defined(NO_CARDINAL_LIGHTING)
 #include <minecraft:light.glsl>
+#endif
 #include <minecraft:fog.glsl>
 #include <minecraft:dynamictransforms.glsl>
 #include <minecraft:projection.glsl>
+#if !defined(EMISSIVE) && !defined(OIT_ALPHA_ONLY)
 #include <minecraft:sample_lightmap.glsl>
+#endif
 
 // Binding 0 (stepRate = 0): static mesh vertex attributes
 layout(location = 0) in vec3 Position;

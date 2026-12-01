@@ -51,7 +51,7 @@ public final class ObbSequentialImpulseSolver {
                 ? 0.0
                 : Math.min(HARD_MAX_BIAS,
                         Math.max(0.0, contact.penetration() - HARD_SLOP) * HARD_BAUMGARTE);
-        double restitutionSpeed = (!contact.verticalSupport() && mat.restitution() > 0.0 && normalVelocity < -0.15)
+        double restitutionSpeed = (mat.restitution() > 0.0 && normalVelocity < -0.15)
                 ? (-mat.restitution() * normalVelocity)
                 : 0.0;
         double maxImpulse = HARD_MAX_IMPULSE * (1.0 + mat.restitution());

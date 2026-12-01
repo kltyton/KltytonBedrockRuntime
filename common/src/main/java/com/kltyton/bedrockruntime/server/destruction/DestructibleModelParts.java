@@ -84,6 +84,9 @@ public final class DestructibleModelParts {
                 }
             }
         }
+        if (!newlyDestroyed.isEmpty()) {
+            ServerObbStore.onDestructiblePartsChanged(entityId);
+        }
         return List.copyOf(newlyDestroyed);
     }
 
@@ -112,12 +115,15 @@ public final class DestructibleModelParts {
         if (map.isEmpty()) {
             DESTROYED.remove(entityId);
         }
+        if (removed) {
+            ServerObbStore.onDestructiblePartsChanged(entityId);
+        }
         return removed;
     }
 
     public static void restoreAll(UUID entityId) {
-        if (entityId != null) {
-            DESTROYED.remove(entityId);
+        if (entityId != null && DESTROYED.remove(entityId) != null) {
+            ServerObbStore.onDestructiblePartsChanged(entityId);
         }
     }
 
@@ -143,6 +149,7 @@ public final class DestructibleModelParts {
     public static void clear() {
         DESTROYED.clear();
         LISTENERS.clear();
+        ServerObbStore.onAllDestructiblePartsCleared();
     }
 
     private static boolean isDescendantOf(SkeletonBinding skeleton, int boneIdx, int ancestorIdx) {

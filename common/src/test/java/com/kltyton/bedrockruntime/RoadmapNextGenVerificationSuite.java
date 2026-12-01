@@ -34,8 +34,11 @@ import com.kltyton.bedrockruntime.animation.pose.SkeletonBinding;
 import com.kltyton.bedrockruntime.animation.transition.Inertializer;
 import com.kltyton.bedrockruntime.api.block.shape.geometry.ConvexPart;
 import com.kltyton.bedrockruntime.api.block.shape.geometry.DynamicCompoundShape;
+import com.kltyton.bedrockruntime.api.bone.attribute.ObbBoneAttribute;
+import com.kltyton.bedrockruntime.api.bone.key.ObbBoneKey;
 import com.kltyton.bedrockruntime.api.capability.KbrCapabilities;
 import com.kltyton.bedrockruntime.api.data.builtin.material.ObbCollisionMaterial;
+import com.kltyton.bedrockruntime.api.state.runtime.ObbBoneState;
 import com.kltyton.bedrockruntime.api.interop.CoordinateSemantics;
 import com.kltyton.bedrockruntime.api.interop.KeyframeEventContract;
 import com.kltyton.bedrockruntime.api.interop.PoseInterop;
@@ -91,6 +94,7 @@ import com.kltyton.bedrockruntime.server.collision.hybrid.HybridCollisionResolve
 import com.kltyton.bedrockruntime.server.collision.manifold.ContactPoint;
 import com.kltyton.bedrockruntime.server.collision.manifold.PersistentContactManifold;
 import com.kltyton.bedrockruntime.server.collision.manifold.WarmStartManifoldCache;
+import com.kltyton.bedrockruntime.server.collision.movement.ServerObbMovementSolver;
 import com.kltyton.bedrockruntime.server.collision.solver.ObbSequentialImpulseSolver;
 import com.kltyton.bedrockruntime.server.destruction.DestructibleModelParts;
 import com.kltyton.bedrockruntime.server.navigation.NavigationClearanceCalculator;
@@ -99,6 +103,7 @@ import com.kltyton.bedrockruntime.server.pose.DirtyBoneTracker;
 import com.kltyton.bedrockruntime.server.pose.ParallelPoseEvaluator;
 import com.kltyton.bedrockruntime.server.pose.SharedPoseCache;
 import com.kltyton.bedrockruntime.server.pose.TickBudgetScheduler;
+import com.kltyton.bedrockruntime.server.sync.snapshot.ServerObbStore;
 
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -250,6 +255,8 @@ public final class RoadmapNextGenVerificationSuite {
         assertEq(0, a0.firstIndex(), "First resident mesh starts at firstIndex 0");
 
         GpuResourceLifecycle lifecycle = new GpuResourceLifecycle(3);
+        lifecycle.recordAllocation(4096L);
+        assertEq(4096L, lifecycle.liveBytes(), "Recorded GPU allocation reflects in liveBytes");
         AtomicBoolean released = new AtomicBoolean(false);
         lifecycle.deferRelease("test_buf", 4096L, () -> released.set(true));
         lifecycle.onFrameEnd();
@@ -257,6 +264,7 @@ public final class RoadmapNextGenVerificationSuite {
         assertTrue(!released.get(), "Deferred GPU resource must NOT release before framesInFlight");
         lifecycle.onFrameEnd();
         assertTrue(released.get(), "Deferred GPU resource must release once framesInFlight reached");
+        assertEq(0L, lifecycle.liveBytes(), "Deferred release brings liveBytes back to 0");
 
         // K03, K04, K08, K10 DecoupledRenderPipeline end-to-end with mock indirect backend
         DecoupledRenderPipeline pipeline = new DecoupledRenderPipeline(geoBuf, pool, lodSelector, lifecycle);
@@ -542,13 +550,21 @@ public final class RoadmapNextGenVerificationSuite {
         assertTrue(Math.abs(tangVel.z) > 10.0, "Spinning bone generates tangential surface velocity omega x r");
 
         ObbSequentialImpulseSolver.Solution rubberBounce = ObbSequentialImpulseSolver.solveHardWithMaterial(
-                new ObbSequentialImpulseSolver.Contact(new Vec3(0, 1, 0), 0.01, new Vec3(0, -0.22, 0), Vec3.ZERO, 1.0, 0.0, false),
+                new ObbSequentialImpulseSolver.Contact(new Vec3(0, 1, 0), 0.01, new Vec3(0, -0.22, 0), Vec3.ZERO, 1.0, 0.0, true),
                 0.0, ObbCollisionMaterial.RUBBER, Vec3.ZERO);
         ObbSequentialImpulseSolver.Solution defaultNoBounce = ObbSequentialImpulseSolver.solveHardWithMaterial(
-                new ObbSequentialImpulseSolver.Contact(new Vec3(0, 1, 0), 0.01, new Vec3(0, -0.22, 0), Vec3.ZERO, 1.0, 0.0, false),
+                new ObbSequentialImpulseSolver.Contact(new Vec3(0, 1, 0), 0.01, new Vec3(0, -0.22, 0), Vec3.ZERO, 1.0, 0.0, true),
                 0.0, ObbCollisionMaterial.DEFAULT, Vec3.ZERO);
         assertTrue(rubberBounce.normalImpulse() > defaultNoBounce.normalImpulse(),
-                "Explicit RUBBER restitution must produce stronger rebound impulse than zero-restitution DEFAULT");
+                "Explicit RUBBER restitution must produce stronger rebound impulse than zero-restitution DEFAULT even on vertical support");
+        assertNear(0.0, ServerObbMovementSolver.computeSupportReboundVelocity(-0.50, ObbCollisionMaterial.DEFAULT), 1.0E-6,
+                "DEFAULT hard support material must never bounce");
+        assertNear(0.0, ServerObbMovementSolver.computeSupportReboundVelocity(-0.0784, ObbCollisionMaterial.RUBBER), 1.0E-6,
+                "Gentle resting gravity on RUBBER must not trigger rebound jitter");
+        assertNear(0.13, ServerObbMovementSolver.computeSupportReboundVelocity(-0.20, ObbCollisionMaterial.RUBBER), 1.0E-5,
+                "Falling onto RUBBER deck at -0.20 produces +0.13 upward rebound");
+        assertNear(0.39, ServerObbMovementSolver.computeSupportReboundVelocity(-0.60, ObbCollisionMaterial.RUBBER), 1.0E-5,
+                "Falling onto RUBBER deck at -0.60 produces +0.39 upward rebound");
 
         // K30 DestructibleModelParts
         DestructibleModelParts.clear();
@@ -557,11 +573,28 @@ public final class RoadmapNextGenVerificationSuite {
                 new SkeletonBinding.Bone("arm", "root", 0, 0, 0, 0, 0, 0),
                 new SkeletonBinding.Bone("hand", "arm", 0, 0, 0, 0, 0, 0)));
         UUID mobId = UUID.randomUUID();
+        List<ServerObbStore.ServerObbPart> sampleParts = List.of(
+                new ServerObbStore.ServerObbPart(
+                        ObbBoneState.synthetic(new ObbBoneKey("geckolib", "root", 0), ObbBoneAttribute.COLLISION),
+                        ObbGeometry.fromAabb(new AABB(0, 0, 0, 1, 1, 1))),
+                new ServerObbStore.ServerObbPart(
+                        ObbBoneState.synthetic(new ObbBoneKey("geckolib", "arm", 0), ObbBoneAttribute.COLLISION),
+                        ObbGeometry.fromAabb(new AABB(1, 0, 0, 2, 1, 1))),
+                new ServerObbStore.ServerObbPart(
+                        ObbBoneState.synthetic(new ObbBoneKey("geckolib", "hand", 0), ObbBoneAttribute.COLLISION),
+                        ObbGeometry.fromAabb(new AABB(2, 0, 0, 3, 1, 1))));
         var destroyed = DestructibleModelParts.destroyPart(mobId, "arm", skel, true, 100L, new Vec3(0, 1, 0), true);
         assertEq(2, destroyed.size(), "Destroying arm with descendants destroys both arm and hand");
         assertTrue(DestructibleModelParts.isDestroyed(mobId, "hand"), "Child hand marked destroyed");
+        assertEq(1, DestructibleModelParts.filterActiveParts(mobId, sampleParts).size(),
+                "Destroyed arm and hand must be filtered out of active OBB parts");
+        assertTrue(DestructibleModelParts.restorePart(mobId, "arm"), "restorePart restores arm");
+        assertEq(2, DestructibleModelParts.filterActiveParts(mobId, sampleParts).size(),
+                "Restoring arm immediately restores its OBB part while hand remains destroyed");
         DestructibleModelParts.restoreAll(mobId);
         assertTrue(!DestructibleModelParts.isDestroyed(mobId, "arm"), "RestoreAll clears destroyed state");
+        assertEq(3, DestructibleModelParts.filterActiveParts(mobId, sampleParts).size(),
+                "RestoreAll restores all OBB parts");
 
         // K31 DynamicCompoundShape + K32 NavigationClearanceCalculator + K34 HybridCollisionResolver
         DynamicCompoundShape dyn = new DynamicCompoundShape();
@@ -784,13 +817,35 @@ public final class RoadmapNextGenVerificationSuite {
         PoseInterop.SocketTransform offsetSock = baseSock.composeLocal(new Vec3(0, 1, 0), new Vec3(0, 90, 0));
         assertNear(3.0, offsetSock.position().y, 1.0E-5, "Local socket offset applied cleanly");
 
-        // C14 KeyframeEventContract
+        // C14 KeyframeEventContract (must distinguish distinct phases and locators at identical timestamps)
+        UUID evEntity = new UUID(0, 7);
         BedrockKeyframeEvent rawEv = new BedrockKeyframeEvent(
                 BedrockKeyframeEvent.Kind.PARTICLE, 0.4, "lumenfx:slash_arc", "muzzle", "", true);
         KeyframeEventContract.CanonicalEvent canEv = KeyframeEventContract.fromBedrockEvent(
-                new UUID(0, 7), "combat", "slash", rawEv, KeyframeEventContract.Phase.INSTANT);
+                evEntity, "combat", "slash", rawEv, KeyframeEventContract.Phase.INSTANT);
         assertTrue(KeyframeEventContract.isExplicitLumenFxPayload(canEv.payload()), "LumenFX prefix detected");
         assertTrue(canEv.deduplicationKey().endsWith("|400"), "Quantized 1ms dedup key generated");
+
+        BedrockKeyframeEvent leftEv = new BedrockKeyframeEvent(
+                BedrockKeyframeEvent.Kind.PARTICLE, 0.4, "lumenfx:spark", "left_hand", "", true);
+        BedrockKeyframeEvent rightEv = new BedrockKeyframeEvent(
+                BedrockKeyframeEvent.Kind.PARTICLE, 0.4, "lumenfx:spark", "right_hand", "", true);
+        KeyframeEventContract.CanonicalEvent leftBegin = KeyframeEventContract.fromBedrockEvent(
+                evEntity, "combat", "slash", leftEv, KeyframeEventContract.Phase.BEGIN);
+        KeyframeEventContract.CanonicalEvent leftEnd = KeyframeEventContract.fromBedrockEvent(
+                evEntity, "combat", "slash", leftEv, KeyframeEventContract.Phase.END);
+        KeyframeEventContract.CanonicalEvent rightBegin = KeyframeEventContract.fromBedrockEvent(
+                evEntity, "combat", "slash", rightEv, KeyframeEventContract.Phase.BEGIN);
+        KeyframeEventContract.CanonicalEvent leftBeginDup = KeyframeEventContract.fromBedrockEvent(
+                evEntity, "combat", "slash", leftEv, KeyframeEventContract.Phase.BEGIN);
+        assertTrue(!leftBegin.deduplicationKey().equals(leftEnd.deduplicationKey()),
+                "Different phases at identical timestamp must produce distinct dedup keys");
+        assertTrue(!leftBegin.deduplicationKey().equals(rightBegin.deduplicationKey()),
+                "Different locators at identical timestamp must produce distinct dedup keys");
+        assertTrue(!leftEnd.deduplicationKey().equals(rightBegin.deduplicationKey()),
+                "Different phase+locator pairs must produce distinct dedup keys");
+        assertEq(leftBegin.deduplicationKey(), leftBeginDup.deduplicationKey(),
+                "Identical phase+locator events must still deduplicate deterministically");
 
         // C09/C15/C16 RenderCapability + ViewportRenderer + RuntimeMetrics + KbrCapabilities
         RenderCapability.Holder.reset();

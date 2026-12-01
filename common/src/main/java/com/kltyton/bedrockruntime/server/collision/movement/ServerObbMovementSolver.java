@@ -6,13 +6,17 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 import com.kltyton.bedrockruntime.api.bone.attribute.ObbBoneAttribute;
 import com.kltyton.bedrockruntime.api.bone.collision.ObbCollisionMode;
 import com.kltyton.bedrockruntime.api.bone.key.ObbBoneKey;
+import com.kltyton.bedrockruntime.api.data.builtin.key.ObbBuiltinDataKeys;
+import com.kltyton.bedrockruntime.api.data.builtin.material.ObbCollisionMaterial;
 import com.kltyton.bedrockruntime.api.state.runtime.ObbBoneState;
 import com.kltyton.bedrockruntime.geometry.obb.ObbGeometry;
+import com.kltyton.bedrockruntime.server.destruction.DestructibleModelParts;
 import com.kltyton.bedrockruntime.server.sync.contact.ServerObbGroundCompat;
 import com.kltyton.bedrockruntime.server.sync.snapshot.ServerObbStore;
 
@@ -44,8 +48,11 @@ public final class ServerObbMovementSolver {
     private static final double MAX_CARRY_CORRECTION = 4.0;
     private static final long SUPPORT_TIMEOUT_TICKS = 4L;
 
+    private static final double RESTITUTION_IMPACT_THRESHOLD = 0.15;
+    private static final double MAX_REBOUND_SPEED = 1.5;
+
     private static final Map<EntityKey, ActiveSupport> ACTIVE_SUPPORTS = new ConcurrentHashMap<>();
-    private static final ThreadLocal<Map<Integer, SupportCandidate>> PENDING_SUPPORTS =
+    private static final ThreadLocal<Map<Integer, PendingSupport>> PENDING_SUPPORTS =
             ThreadLocal.withInitial(HashMap::new);
     private static final ThreadLocal<CarryContext> ACTIVE_CARRY = new ThreadLocal<>();
 
@@ -131,9 +138,10 @@ public final class ServerObbMovementSolver {
                                     entity, currentBox.move(resolved.x(), surfaceMovement, resolved.z()))
                                     .iterator().hasNext();
                     if (headroomClear) {
+                        double preImpactVy = Math.min(requestedMovement.y(), entity.getDeltaMovement().y());
                         resolved = new Vec3(resolved.x(), surfaceMovement, resolved.z());
                         acceptedSupport = candidate;
-                        PENDING_SUPPORTS.get().put(entity.getId(), candidate);
+                        PENDING_SUPPORTS.get().put(entity.getId(), new PendingSupport(candidate, preImpactVy));
                     }
                 }
             }
@@ -146,15 +154,51 @@ public final class ServerObbMovementSolver {
     }
 
     /**
-     * Completes grounded flags and active-support tracking after vanilla {@link Entity#move}
-     * applies the OBB-resolved displacement.
+     * Computes upward rebound vertical velocity (blocks/tick) when an entity impacts a hard support
+     * OBB configured with an explicit {@link ObbCollisionMaterial} restitution (K29).
+     *
+     * <p>Returns {@code 0.0} for default zero-restitution materials or gentle resting contact below
+     * the impact threshold so standard platforms never exhibit trampoline bouncing.</p>
+     */
+    public static double computeSupportReboundVelocity(double preImpactVy, ObbCollisionMaterial material) {
+        if (material == null
+                || material.restitution() <= 1.0E-4
+                || !Double.isFinite(preImpactVy)
+                || preImpactVy >= -RESTITUTION_IMPACT_THRESHOLD) {
+            return 0.0;
+        }
+        return Math.min(MAX_REBOUND_SPEED, -preImpactVy * material.restitution());
+    }
+
+    /**
+     * Completes grounded flags, explicit material rebound, and active-support tracking after vanilla
+     * {@link Entity#move} applies the OBB-resolved displacement.
      */
     public static void finishMovement(Entity entity, Vec3 requestedMovement) {
         if (entity == null) {
             return;
         }
-        SupportCandidate support = PENDING_SUPPORTS.get().remove(entity.getId());
-        if (support == null || !(entity.level() instanceof ServerLevel level)) {
+        PendingSupport pending = PENDING_SUPPORTS.get().remove(entity.getId());
+        if (pending == null || !(entity.level() instanceof ServerLevel level)) {
+            return;
+        }
+        SupportCandidate support = pending.candidate();
+        ObbCollisionMaterial material = support.surface().bone()
+                .getData(ObbBuiltinDataKeys.COLLISION_MATERIAL)
+                .orElse(ObbCollisionMaterial.DEFAULT);
+        double preImpactVy = Math.min(pending.preImpactVy(),
+                requestedMovement == null ? 0.0 : requestedMovement.y());
+        double reboundVy = computeSupportReboundVelocity(preImpactVy, material);
+
+        EntityKey key = EntityKey.of(level, entity.getId());
+        if (reboundVy > 0.0) {
+            Vec3 velocity = entity.getDeltaMovement();
+            entity.setDeltaMovement(velocity.x(), reboundVy, velocity.z());
+            entity.setOnGround(false);
+            entity.verticalCollision = true;
+            entity.verticalCollisionBelow = false;
+            entity.resetFallDistance();
+            ACTIVE_SUPPORTS.remove(key);
             return;
         }
 
@@ -167,7 +211,6 @@ public final class ServerObbMovementSolver {
             entity.setDeltaMovement(velocity.x(), 0.0, velocity.z());
         }
 
-        EntityKey key = EntityKey.of(level, entity.getId());
         ActiveSupport previous = ACTIVE_SUPPORTS.get(key);
         long carriedSnapshot = previous != null
                 && previous.carrierEntityId() == support.carrierEntityId()
@@ -176,6 +219,7 @@ public final class ServerObbMovementSolver {
                 : Long.MIN_VALUE;
         ACTIVE_SUPPORTS.put(key, new ActiveSupport(
                 support.carrierEntityId(),
+                support.surface().carrierUuid(),
                 support.surface().bone().key(),
                 support.surface().bone().carriesEntities(),
                 support.height(),
@@ -211,7 +255,8 @@ public final class ServerObbMovementSolver {
             Entity carrier = level.getEntity(support.carrierEntityId());
             if (passenger == null || passenger.isRemoved() || passenger instanceof Player
                     || passenger.isPassenger() || carrier == null || carrier.isRemoved()
-                    || passenger.isPassengerOfSameVehicle(carrier)) {
+                    || passenger.isPassengerOfSameVehicle(carrier)
+                    || DestructibleModelParts.isDestroyed(carrier.getUUID(), support.boneKey().name())) {
                 iterator.remove();
                 continue;
             }
@@ -277,6 +322,18 @@ public final class ServerObbMovementSolver {
                 && support.lastCarriedSnapshotGameTime() >= snapshotGameTime;
     }
 
+    /** Evicts any cached active support entries backed by a destroyed bone on {@code carrierEntityId}. */
+    public static void onDestructiblePartsChanged(UUID carrierEntityId) {
+        if (carrierEntityId == null || ACTIVE_SUPPORTS.isEmpty()) {
+            return;
+        }
+        ACTIVE_SUPPORTS.entrySet().removeIf(entry -> {
+            ActiveSupport support = entry.getValue();
+            return carrierEntityId.equals(support.carrierUuid())
+                    && DestructibleModelParts.isDestroyed(carrierEntityId, support.boneKey().name());
+        });
+    }
+
     public static void clear() {
         ACTIVE_SUPPORTS.clear();
         PENDING_SUPPORTS.get().clear();
@@ -313,7 +370,7 @@ public final class ServerObbMovementSolver {
                 if (!geometry.worldBounds().inflate(0.1).intersects(queryBox)) {
                     continue;
                 }
-                surfaces.add(new HardSurface(carrierId, bone, geometry));
+                surfaces.add(new HardSurface(carrierId, carrier.getUUID(), bone, geometry));
             }
         }
         return surfaces;
@@ -556,7 +613,7 @@ public final class ServerObbMovementSolver {
         }
     }
 
-    private record HardSurface(int carrierEntityId, ObbBoneState bone, ObbGeometry geometry) {
+    private record HardSurface(int carrierEntityId, UUID carrierUuid, ObbBoneState bone, ObbGeometry geometry) {
     }
 
     private record SupportCandidate(HardSurface surface, double height, Vec3 normal, double sampleDistanceSqr) {
@@ -565,10 +622,14 @@ public final class ServerObbMovementSolver {
         }
     }
 
-    private record ActiveSupport(int carrierEntityId, ObbBoneKey boneKey, boolean carriesEntities,
+    private record PendingSupport(SupportCandidate candidate, double preImpactVy) {
+    }
+
+    private record ActiveSupport(int carrierEntityId, UUID carrierUuid, ObbBoneKey boneKey, boolean carriesEntities,
             double height, long lastServerTick, long lastCarriedSnapshotGameTime) {
         ActiveSupport withCarriedSnapshot(long snapshotGameTime) {
-            return new ActiveSupport(carrierEntityId, boneKey, carriesEntities, height, lastServerTick, snapshotGameTime);
+            return new ActiveSupport(carrierEntityId, carrierUuid, boneKey, carriesEntities, height,
+                    lastServerTick, snapshotGameTime);
         }
     }
 

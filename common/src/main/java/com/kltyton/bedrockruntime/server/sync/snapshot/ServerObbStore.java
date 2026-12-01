@@ -24,7 +24,10 @@ import com.kltyton.bedrockruntime.geometry.obb.ObbGeometry;
 import com.kltyton.bedrockruntime.geometry.spatial.ObbBvhTree;
 import com.kltyton.bedrockruntime.geometry.spatial.ObbSpatialWorldIndex;
 import com.kltyton.bedrockruntime.network.payload.entity.ObbEntityPartsPayload;
+import com.kltyton.bedrockruntime.server.collision.movement.ServerObbMovementSolver;
+import com.kltyton.bedrockruntime.server.destruction.DestructibleModelParts;
 import com.kltyton.bedrockruntime.server.pose.ServerPoseEvaluator;
+import com.kltyton.bedrockruntime.server.sync.contact.ServerObbContactStore;
 
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -104,7 +107,7 @@ public final class ServerObbStore {
                 primaryAnimation == null ? GeoObbAnimationState.NONE : primaryAnimation,
                 Map.copyOf(animations), safeParts, previousParts,
                 entity.position(), previousPosition, entity.getYRot(), previousYaw));
-        updateSpatialIndex(key, safeParts);
+        updateSpatialIndex(key, activeParts(entity, safeParts));
     }
 
     public static void update(ServerPlayer player, ObbEntityPartsPayload payload) {
@@ -208,24 +211,35 @@ public final class ServerObbStore {
                     previousPosition,
                     entity.getYRot(),
                     previousYaw));
-            updateSpatialIndex(key, copiedParts);
+            updateSpatialIndex(key, activeParts(entity, copiedParts));
         }
     }
 
     public static Optional<ServerObbPart> part(Entity entity, ObbBoneKey boneKey) {
+        if (entity == null || boneKey == null || DestructibleModelParts.isDestroyed(entity.getUUID(), boneKey.name())) {
+            return Optional.empty();
+        }
         return state(entity).flatMap(state -> state.parts.stream()
                 .filter(part -> part.bone.key().equals(boneKey))
                 .findFirst());
     }
 
     public static Optional<ServerObbPart> firstPart(Entity entity, ObbBoneAttribute attribute) {
+        if (entity == null || attribute == null) {
+            return Optional.empty();
+        }
+        UUID entityId = entity.getUUID();
         return state(entity).flatMap(state -> state.parts.stream()
-                .filter(part -> part.bone.hasAttribute(attribute))
+                .filter(part -> part.bone.hasAttribute(attribute)
+                        && !DestructibleModelParts.isDestroyed(entityId, part.bone.key().name()))
                 .findFirst());
     }
 
     public static List<ServerObbPart> parts(Entity entity) {
-        return state(entity).map(EntityState::parts).orElseGet(List::of);
+        if (entity == null) {
+            return List.of();
+        }
+        return state(entity).map(state -> activeParts(entity, state.parts)).orElseGet(List::of);
     }
 
     /**
@@ -266,12 +280,13 @@ public final class ServerObbStore {
             return Optional.empty();
         }
         return state(entity).flatMap(state -> {
-            if (state.parts.isEmpty()) {
+            List<ServerObbPart> active = activeParts(entity, state.parts);
+            if (active.isEmpty()) {
                 return Optional.empty();
             }
             Map<String, Matrix4f> boneWorldMatrices = new java.util.LinkedHashMap<>();
             Map<String, Vec3> currentCenters = new java.util.LinkedHashMap<>();
-            for (ServerObbPart part : state.parts) {
+            for (ServerObbPart part : active) {
                 String boneName = part.bone.key().name();
                 boneWorldMatrices.putIfAbsent(boneName, part.geometry.localToWorld());
                 currentCenters.putIfAbsent(boneName, part.geometry.worldBounds().getCenter());
@@ -280,7 +295,7 @@ public final class ServerObbStore {
             if (state.previousGameTime >= 0L && state.gameTime > state.previousGameTime && !state.previousParts.isEmpty()) {
                 double dtSeconds = (state.gameTime - state.previousGameTime) * 0.05;
                 Map<String, Vec3> previousCenters = new java.util.LinkedHashMap<>();
-                for (ServerObbPart part : state.previousParts) {
+                for (ServerObbPart part : activeParts(entity, state.previousParts)) {
                     previousCenters.putIfAbsent(part.bone.key().name(), part.geometry.worldBounds().getCenter());
                 }
                 for (Map.Entry<String, Vec3> entry : currentCenters.entrySet()) {
@@ -308,8 +323,8 @@ public final class ServerObbStore {
                 state.gameTime,
                 state.previousGameTime,
                 state.animationState,
-                publicParts(state.parts),
-                publicParts(state.previousParts),
+                publicParts(activeParts(entity, state.parts)),
+                publicParts(activeParts(entity, state.previousParts)),
                 state.position,
                 state.previousPosition,
                 state.yaw,
@@ -321,6 +336,9 @@ public final class ServerObbStore {
      * EN: After verifying that the OBB still exists, computes root translation/yaw displacement for a world point; skeletal animation is excluded.
      */
     public static Optional<PartMotion> partMotion(Entity entity, ObbBoneKey boneKey, Vec3 worldPoint) {
+        if (entity == null || boneKey == null || DestructibleModelParts.isDestroyed(entity.getUUID(), boneKey.name())) {
+            return Optional.empty();
+        }
         return state(entity).flatMap(state -> {
             if (state.previousGameTime < 0L) {
                 return Optional.empty();
@@ -336,6 +354,32 @@ public final class ServerObbStore {
             Vec3 movement = movedPoint.subtract(worldPoint);
             return Optional.of(new PartMotion(state.gameTime, movement));
         });
+    }
+
+    /** Synchronously refreshes spatial-index BVHs and active collision/support caches when parts are destroyed or restored. */
+    public static void onDestructiblePartsChanged(UUID entityId) {
+        if (entityId == null) {
+            return;
+        }
+        for (Map.Entry<Key, EntityState> entry : List.copyOf(STATES.entrySet())) {
+            EntityState state = entry.getValue();
+            if (state.entity.getUUID().equals(entityId)) {
+                updateSpatialIndex(entry.getKey(), activeParts(state.entity, state.parts));
+            }
+        }
+        ServerObbMovementSolver.onDestructiblePartsChanged(entityId);
+        ServerObbContactStore.onDestructiblePartsChanged(entityId);
+    }
+
+    public static void onAllDestructiblePartsCleared() {
+        for (Map.Entry<Key, EntityState> entry : List.copyOf(STATES.entrySet())) {
+            EntityState state = entry.getValue();
+            updateSpatialIndex(entry.getKey(), activeParts(state.entity, state.parts));
+        }
+    }
+
+    private static List<ServerObbPart> activeParts(Entity entity, List<ServerObbPart> rawParts) {
+        return DestructibleModelParts.filterActiveParts(entity.getUUID(), rawParts);
     }
 
     private static Optional<EntityState> state(Entity entity) {

@@ -51,7 +51,31 @@ public final class KeyframeEventContract {
     }
 
     /**
-     * Builds a deterministic cross-side deduplication key quantized to 1 ms precision.
+     * Builds a deterministic cross-side deduplication key quantized to 1 ms precision,
+     * preserving distinct keys across event phases ({@link Phase}) and socket/bone locators.
+     */
+    public static String deduplicationKey(UUID entityId,
+                                          String controllerName,
+                                          String animationId,
+                                          BedrockKeyframeEvent.Kind kind,
+                                          Phase phase,
+                                          String locator,
+                                          String payload,
+                                          double timeSeconds) {
+        long ms = Math.round(Math.max(0.0, Double.isFinite(timeSeconds) ? timeSeconds : 0.0) * 1000.0);
+        Phase resolvedPhase = phase == null ? Phase.INSTANT : phase;
+        return (entityId == null ? "none" : entityId.toString())
+                + "|" + (controllerName == null ? "" : controllerName.trim().toLowerCase(Locale.ROOT))
+                + "|" + (animationId == null ? "" : animationId.trim().toLowerCase(Locale.ROOT))
+                + "|" + Objects.requireNonNull(kind, "kind").name()
+                + "|" + resolvedPhase.name()
+                + "|" + (locator == null ? "" : locator.trim().toLowerCase(Locale.ROOT))
+                + "|" + (payload == null ? "" : payload.trim().toLowerCase(Locale.ROOT))
+                + "|" + ms;
+    }
+
+    /**
+     * Builds a deterministic cross-side deduplication key for instant, unlocated events.
      */
     public static String deduplicationKey(UUID entityId,
                                           String controllerName,
@@ -59,13 +83,7 @@ public final class KeyframeEventContract {
                                           BedrockKeyframeEvent.Kind kind,
                                           String payload,
                                           double timeSeconds) {
-        long ms = Math.round(Math.max(0.0, Double.isFinite(timeSeconds) ? timeSeconds : 0.0) * 1000.0);
-        return (entityId == null ? "none" : entityId.toString())
-                + "|" + (controllerName == null ? "" : controllerName.trim().toLowerCase(Locale.ROOT))
-                + "|" + (animationId == null ? "" : animationId.trim().toLowerCase(Locale.ROOT))
-                + "|" + Objects.requireNonNull(kind, "kind").name()
-                + "|" + (payload == null ? "" : payload.trim().toLowerCase(Locale.ROOT))
-                + "|" + ms;
+        return deduplicationKey(entityId, controllerName, animationId, kind, Phase.INSTANT, "", payload, timeSeconds);
     }
 
     public static CanonicalEvent fromBedrockEvent(UUID entityId,
@@ -74,14 +92,15 @@ public final class KeyframeEventContract {
                                                   BedrockKeyframeEvent event,
                                                   Phase phase) {
         Objects.requireNonNull(event, "event");
+        Phase resolvedPhase = phase == null ? Phase.INSTANT : phase;
         String dedup = deduplicationKey(entityId, controllerName, animationId,
-                event.kind(), event.payload(), event.timeSeconds());
+                event.kind(), resolvedPhase, event.locator(), event.payload(), event.timeSeconds());
         return new CanonicalEvent(
                 entityId,
                 controllerName,
                 animationId,
                 event.kind(),
-                phase == null ? Phase.INSTANT : phase,
+                resolvedPhase,
                 event.payload(),
                 event.locator(),
                 event.preEffectScript(),

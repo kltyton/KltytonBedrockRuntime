@@ -105,8 +105,8 @@ public final class GpuModelBackend implements GpuModelRenderBackend {
         RenderPipeline solidDouble = buildVariant("gpu_model_solid_nocull", RenderPipelines.ENTITY_SOLID, false, false, false, false);
         RenderPipeline cutoutCulled = buildVariant("gpu_model_cutout", RenderPipelines.ENTITY_CUTOUT_CULL, true, true, false, false);
         RenderPipeline cutoutDouble = buildVariant("gpu_model_cutout_nocull", RenderPipelines.ENTITY_CUTOUT, false, true, false, false);
-        RenderPipeline emissiveCulled = buildVariant("gpu_model_emissive", RenderPipelines.ENTITY_TRANSLUCENT_CULL, true, false, false, true);
-        RenderPipeline emissiveDouble = buildVariant("gpu_model_emissive_nocull", RenderPipelines.ENTITY_TRANSLUCENT, false, false, false, true);
+        RenderPipeline emissiveCulled = buildVariant("gpu_model_emissive", RenderPipelines.EYES, true, false, false, true);
+        RenderPipeline emissiveDouble = buildVariant("gpu_model_emissive_nocull", RenderPipelines.EYES, false, false, false, true);
         RenderPipeline transCulled = buildVariant("gpu_model_translucent", RenderPipelines.ENTITY_TRANSLUCENT_CULL, true, false, true, false);
         RenderPipeline transDouble = buildVariant("gpu_model_translucent_nocull", RenderPipelines.ENTITY_TRANSLUCENT, false, false, true, false);
 
@@ -155,11 +155,17 @@ public final class GpuModelBackend implements GpuModelRenderBackend {
             builder.withBindGroupLayout(layout);
         }
         builder.withBindGroupLayout(BONE_PALETTE_LAYOUT);
-        if (cutout) {
-            builder.withShaderDefine("ALPHA_CUTOUT", 0.1F);
-        }
-        if (!cull) {
-            builder.withShaderDefine("PER_FACE_LIGHTING");
+        if (emissive) {
+            builder.withShaderDefine("EMISSIVE");
+            builder.withShaderDefine("NO_OVERLAY");
+            builder.withShaderDefine("NO_CARDINAL_LIGHTING");
+        } else {
+            if (cutout) {
+                builder.withShaderDefine("ALPHA_CUTOUT", 0.1F);
+            }
+            if (!cull) {
+                builder.withShaderDefine("PER_FACE_LIGHTING");
+            }
         }
         return builder.build();
     }
@@ -245,11 +251,13 @@ public final class GpuModelBackend implements GpuModelRenderBackend {
                 RenderSystem.bindDefaultUniforms(pass);
                 pass.setUniform("DynamicTransforms", dynamicTransform);
                 pass.bindTexture("Sampler0", texture.getTextureView(), texture.getSampler());
-                if (overlayView != null) {
-                    pass.bindTexture("Sampler1", overlayView, nearestClamp);
-                }
-                if (lightmapView != null) {
-                    pass.bindTexture("Sampler2", lightmapView, linearClamp);
+                if (key.materialMode() != GpuMaterialMode.EMISSIVE) {
+                    if (overlayView != null) {
+                        pass.bindTexture("Sampler1", overlayView, nearestClamp);
+                    }
+                    if (lightmapView != null) {
+                        pass.bindTexture("Sampler2", lightmapView, linearClamp);
+                    }
                 }
                 pass.setUniform("BonePalette", paletteGpu);
                 pass.setVertexBuffer(0, uploaded.vertexBuffer.slice());
@@ -274,12 +282,13 @@ public final class GpuModelBackend implements GpuModelRenderBackend {
                 GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST, mesh.createVertexBuffer());
         GpuBuffer ib = device.createBuffer(() -> "kbr_mesh_ib_" + mesh.meshId(),
                 GpuBuffer.USAGE_INDEX | GpuBuffer.USAGE_COPY_DST, mesh.createIndexBuffer());
-        UploadedMesh created = new UploadedMesh(vb, ib, mesh.indexCount());
+        long gpuBytes = vb.size() + ib.size();
+        UploadedMesh created = new UploadedMesh(vb, ib, mesh.indexCount(), gpuBytes);
+        GpuResourceLifecycle.global().recordAllocation(gpuBytes);
         UploadedMesh previous = uploadedMeshes.put(cacheKey, created);
         if (previous != null) {
             GpuResourceLifecycle.global().deferRelease("blaze3d_mesh_" + mesh.meshId(),
-                    (long) mesh.vertexCount() * SkinnedMeshData.VERTEX_STRIDE_BYTES + (long) mesh.indexCount() * 4L,
-                    previous::close);
+                    previous.gpuBytes, previous::close);
         }
         return created;
     }
@@ -299,7 +308,9 @@ public final class GpuModelBackend implements GpuModelRenderBackend {
         GpuBuffer target = bonePaletteRing[slot];
         if (target == null || target.isClosed() || target.size() < requiredBytes) {
             if (target != null && !target.isClosed()) {
+                long staleBytes = target.size();
                 target.close();
+                GpuResourceLifecycle.global().recordImmediateRelease(staleBytes);
             }
             long capacity = MIN_PALETTE_BUFFER_BYTES;
             while (capacity < requiredBytes) {
@@ -310,6 +321,7 @@ public final class GpuModelBackend implements GpuModelRenderBackend {
                     () -> "kbr_gpu_bone_palette_" + labelSlot,
                     GpuBuffer.USAGE_UNIFORM_TEXEL_BUFFER | GpuBuffer.USAGE_COPY_DST,
                     capacity);
+            GpuResourceLifecycle.global().recordAllocation(target.size());
             bonePaletteRing[slot] = target;
         }
         GpuBufferSlice zeroOffsetSlice = target.slice(0L, requiredBytes);
@@ -319,13 +331,18 @@ public final class GpuModelBackend implements GpuModelRenderBackend {
 
     @Override
     public void releaseAll() {
-        for (UploadedMesh mesh : uploadedMeshes.values()) mesh.close();
+        for (UploadedMesh mesh : uploadedMeshes.values()) {
+            mesh.close();
+            GpuResourceLifecycle.global().recordImmediateRelease(mesh.gpuBytes);
+        }
         uploadedMeshes.clear();
         for (int i = 0; i < bonePaletteRing.length; i++) {
             GpuBuffer buf = bonePaletteRing[i];
             if (buf != null) {
                 if (!buf.isClosed()) {
+                    long bytes = buf.size();
                     buf.close();
+                    GpuResourceLifecycle.global().recordImmediateRelease(bytes);
                 }
                 bonePaletteRing[i] = null;
             }
@@ -344,7 +361,7 @@ public final class GpuModelBackend implements GpuModelRenderBackend {
 
     private record MeshCacheKey(String meshId, long generation) { }
 
-    private record UploadedMesh(GpuBuffer vertexBuffer, GpuBuffer indexBuffer, int indexCount) {
+    private record UploadedMesh(GpuBuffer vertexBuffer, GpuBuffer indexBuffer, int indexCount, long gpuBytes) {
         void close() {
             if (!vertexBuffer.isClosed()) vertexBuffer.close();
             if (!indexBuffer.isClosed()) indexBuffer.close();

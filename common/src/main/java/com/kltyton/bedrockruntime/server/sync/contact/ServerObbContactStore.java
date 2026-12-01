@@ -20,6 +20,8 @@ import com.kltyton.bedrockruntime.api.bone.collision.ObbCollisionMode;
 import com.kltyton.bedrockruntime.api.context.collision.ObbCollisionContext;
 import com.kltyton.bedrockruntime.api.context.collision.ObbCollisionPhase;
 import com.kltyton.bedrockruntime.api.context.collision.ObbContactKind;
+import com.kltyton.bedrockruntime.api.data.builtin.key.ObbBuiltinDataKeys;
+import com.kltyton.bedrockruntime.api.data.builtin.material.ObbCollisionMaterial;
 import com.kltyton.bedrockruntime.api.entity.BoneHitboxEntity;
 import com.kltyton.bedrockruntime.api.state.runtime.ObbBoneState;
 import com.kltyton.bedrockruntime.network.payload.contact.ObbContactReportPayload;
@@ -27,6 +29,7 @@ import com.kltyton.bedrockruntime.server.collision.contact.BoneHitboxCollisionHo
 import com.kltyton.bedrockruntime.server.collision.movement.ServerObbMovementSolver;
 import com.kltyton.bedrockruntime.server.collision.solver.ObbSequentialImpulseSolver;
 import com.kltyton.bedrockruntime.server.combat.attack.BoneHitboxContactAttackHooks;
+import com.kltyton.bedrockruntime.server.destruction.DestructibleModelParts;
 
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -377,6 +380,44 @@ public final class ServerObbContactStore {
         return contact.collisionMode() == ObbCollisionMode.strongest(a.get().bone().collisionMode(), b.get().bone().collisionMode());
     }
 
+    /** Evicts active collisions and attack contacts referencing destroyed bones on {@code entityId}. */
+    public static synchronized void onDestructiblePartsChanged(UUID entityId) {
+        if (entityId == null) {
+            return;
+        }
+        List<ActiveAttack> removedAttacks = new ArrayList<>();
+        ACTIVE_ATTACKS.entrySet().removeIf(entry -> {
+            ActiveAttack active = entry.getValue();
+            boolean affected = (entityId.equals(active.attacker.getUUID())
+                    && DestructibleModelParts.isDestroyed(entityId, active.attackBone.key().name()))
+                    || (entityId.equals(active.target.getUUID())
+                    && DestructibleModelParts.isDestroyed(entityId, active.hurtBone.key().name()));
+            if (affected) {
+                removedAttacks.add(active);
+            }
+            return affected;
+        });
+        removedAttacks.forEach(active -> finishAttack(active, active.observedGameTime));
+
+        List<ActiveCollision> removedCollisions = new ArrayList<>();
+        ACTIVE_COLLISIONS.entrySet().removeIf(entry -> {
+            ActiveCollision active = entry.getValue();
+            boolean affected = (entityId.equals(active.first.getUUID())
+                    && DestructibleModelParts.isDestroyed(entityId, active.firstBone.key().name()))
+                    || (entityId.equals(active.second.getUUID())
+                    && DestructibleModelParts.isDestroyed(entityId, active.secondBone.key().name()));
+            if (affected) {
+                removedCollisions.add(active);
+            }
+            return affected;
+        });
+        removedCollisions.forEach(active -> {
+            DIRTY_PHYSICAL_PAIRS.remove(active.physicalPairKey());
+            PHYSICAL_MANIFOLDS.remove(active.physicalPairKey());
+            BoneHitboxCollisionHooks.handleClientContact(active.context(ObbCollisionPhase.END));
+        });
+    }
+
     public static synchronized void clear() {
         List<ActiveAttack> attacks = List.copyOf(ACTIVE_ATTACKS.values());
         List<ActiveCollision> collisions = List.copyOf(ACTIVE_COLLISIONS.values());
@@ -431,7 +472,14 @@ public final class ServerObbContactStore {
                 firstInverseMass = 0.0;
             }
         }
-        ObbSequentialImpulseSolver.Solution solution = ObbSequentialImpulseSolver.solveHard(
+        ObbCollisionMaterial firstMaterial = active.firstBone
+                .getData(ObbBuiltinDataKeys.COLLISION_MATERIAL)
+                .orElse(ObbCollisionMaterial.DEFAULT);
+        ObbCollisionMaterial secondMaterial = active.secondBone
+                .getData(ObbBuiltinDataKeys.COLLISION_MATERIAL)
+                .orElse(ObbCollisionMaterial.DEFAULT);
+        ObbCollisionMaterial combinedMaterial = ObbCollisionMaterial.combine(firstMaterial, secondMaterial);
+        ObbSequentialImpulseSolver.Solution solution = ObbSequentialImpulseSolver.solveHardWithMaterial(
                 new ObbSequentialImpulseSolver.Contact(
                         contact.normal,
                         contact.depth,
@@ -440,7 +488,9 @@ public final class ServerObbContactStore {
                         firstInverseMass,
                         secondInverseMass,
                         contact.verticalSupport),
-                manifold.normalImpulse);
+                manifold.normalImpulse,
+                combinedMaterial,
+                Vec3.ZERO);
         manifold.normalImpulse = solution.normalImpulse();
         applyVelocityDelta(active.first, solution.firstVelocityDelta());
         applyVelocityDelta(active.second, solution.secondVelocityDelta());
@@ -579,7 +629,11 @@ public final class ServerObbContactStore {
             moving.verticalCollisionBelow = movement.y() > 0.0;
         }
         if (movement.y() > 1.0E-5) {
-            ServerObbGroundCompat.setOnGround(moving, movement);
+            if (moving.getDeltaMovement().y() <= 0.05) {
+                ServerObbGroundCompat.setOnGround(moving, movement);
+            } else {
+                moving.setOnGround(false);
+            }
             moving.resetFallDistance();
         }
     }
