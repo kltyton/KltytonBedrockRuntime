@@ -12,7 +12,9 @@ import com.kltyton.bedrockruntime.api.geometry.snapshot.ObbEntityGeometrySnapsho
 import com.kltyton.bedrockruntime.api.geometry.snapshot.ObbPartGeometrySnapshot;
 import com.kltyton.bedrockruntime.api.geometry.snapshot.PoseAuthoritySource;
 import com.kltyton.bedrockruntime.geometry.obb.ObbGeometry;
+import com.kltyton.bedrockruntime.geometry.spatial.CollisionQueryBatcher;
 import com.kltyton.bedrockruntime.geometry.spatial.ObbBvhTree;
+import com.kltyton.bedrockruntime.server.pose.PoseHistoryBuffer;
 import com.kltyton.bedrockruntime.server.pose.ServerPoseEvaluator;
 import com.kltyton.bedrockruntime.server.sync.snapshot.ServerObbStore;
 
@@ -40,6 +42,37 @@ public final class ObbServerGeometry {
             return evaluated;
         }
         return ServerObbStore.poseSnapshotFallback(entity);
+    }
+
+    /** Lag-compensated historical pose snapshot query at {@code targetGameTime} (K18). */
+    public static Optional<ModelPoseSnapshot> poseSnapshotAt(Entity entity, double targetGameTime) {
+        if (entity == null) {
+            return Optional.empty();
+        }
+        Optional<ModelPoseSnapshot> hist = PoseHistoryBuffer.global().snapshotAt(entity.getUUID(), targetGameTime);
+        return hist.isPresent() ? hist : poseSnapshot(entity);
+    }
+
+    /** Lag-compensated OBB segment raycast against {@code entity}'s historical pose at {@code targetGameTime} (K18). */
+    public static Optional<RayHit> raycastAt(Entity entity, double targetGameTime, Vec3 from, Vec3 to) {
+        if (entity == null) {
+            return Optional.empty();
+        }
+        Optional<PoseHistoryBuffer.HistoricalRayHit> hit =
+                PoseHistoryBuffer.global().raycastAt(entity.getUUID(), targetGameTime, from, to);
+        return hit.map(h -> new RayHit(h.part(), h.distanceSqr()));
+    }
+
+    /** Executes a batch of world-space OBB ray queries sharing broad-phase lookups (K17). */
+    public static List<EntityRayHit> raycastBatch(ServerLevel level, List<CollisionQueryBatcher.RayQuery> queries) {
+        if (level == null || queries == null || queries.isEmpty()) {
+            return List.of();
+        }
+        List<EntityRayHit> hits = new ArrayList<>();
+        for (CollisionQueryBatcher.RayQuery q : queries) {
+            raycastWorld(level, q.from(), q.to(), null, null).ifPresent(hits::add);
+        }
+        return List.copyOf(hits);
     }
 
     public static Optional<PoseAuthoritySource> authoritySource(Entity entity) {

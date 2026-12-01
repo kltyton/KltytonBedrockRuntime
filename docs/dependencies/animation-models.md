@@ -80,7 +80,7 @@ assets/<namespace>/geckolib/models/<path>.geo.json
 assets/<namespace>/geckolib/animations/<path>.animation.json
 ```
 
-Server-authoritative Bedrock assets (`ServerBedrockAssetRegistry`, `0.5.0-lite`) resolve with three-layer precedence:
+Server-authoritative Bedrock assets (`ServerBedrockAssetRegistry`, `0.5.1-lite`) resolve with three-layer precedence:
 1. Datapack reload overrides under `data/<namespace>/` (including `geo/`, `animations/`, `geckolib/models/`, `geckolib/animations/`), hot-swapped on `/reload`.
 2. Programmatic Java API registrations (`ServerBedrockAssetRegistry.registerGeometryJson` / `registerAnimationJson`).
 3. Mod-JAR `assets/<namespace>/` fallback.
@@ -140,7 +140,7 @@ EnhancedModels.bindEntity(EntityType.ZOMBIE, resource);
 
 `bindEntity` lets server geometry resolution associate an entity type with registered `MeshCaptureData`. Without that binding, a reported client OBB is retained; the exact mesh triangle query is not reconstructed automatically on the server.
 
-## GPU instancing, skeletal skinning, and OIT (`0.5.0-lite`)
+## GPU instancing, skeletal skinning, and OIT (`0.5.1-lite`)
 
 The `client.render.gpu` subsystem provides optional multi-instance batching and 4-bone linear blend skinning (LBS) with version-specific graphics backends:
 

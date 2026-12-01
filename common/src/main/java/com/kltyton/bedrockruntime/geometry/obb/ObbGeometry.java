@@ -129,6 +129,74 @@ public record ObbGeometry(AABB localBounds, AABB worldBounds, Matrix4f localToWo
         return vec3(result);
     }
 
+    /** CN: 从轴对齐包围盒创建世界空间 OBB 快照。EN: Creates a world-space OBB snapshot from an axis-aligned bounding box. */
+    public static ObbGeometry fromAabb(AABB bounds) {
+        Objects.requireNonNull(bounds, "bounds");
+        return fromLocalBounds(bounds, new Matrix4f());
+    }
+
+    /**
+     * CN: 由世界空间中心、三组归一化本地轴与半尺寸构造 OBB 快照。
+     * EN: Constructs an OBB snapshot from world center, normalized local axes, and half extents.
+     */
+    public static ObbGeometry fromCenterAxesHalfExtents(Vec3 center, Vec3 axisX, Vec3 axisY, Vec3 axisZ, Vec3 halfExtents) {
+        Objects.requireNonNull(center, "center");
+        Objects.requireNonNull(axisX, "axisX");
+        Objects.requireNonNull(axisY, "axisY");
+        Objects.requireNonNull(axisZ, "axisZ");
+        Objects.requireNonNull(halfExtents, "halfExtents");
+        AABB localBounds = new AABB(
+                -halfExtents.x, -halfExtents.y, -halfExtents.z,
+                halfExtents.x, halfExtents.y, halfExtents.z);
+        Matrix4f localToWorld = new Matrix4f(
+                (float) axisX.x, (float) axisX.y, (float) axisX.z, 0.0F,
+                (float) axisY.x, (float) axisY.y, (float) axisY.z, 0.0F,
+                (float) axisZ.x, (float) axisZ.y, (float) axisZ.z, 0.0F,
+                (float) center.x, (float) center.y, (float) center.z, 1.0F);
+        return fromLocalBounds(localBounds, localToWorld);
+    }
+
+    /** CN: 返回该 OBB 表面或内部距离给定世界点最近的点。EN: Returns the closest point in or on this OBB to the given world point. */
+    public Vec3 closestPoint(Vec3 worldPoint) {
+        Objects.requireNonNull(worldPoint, "worldPoint");
+        Vec3 local = toLocalPosition(worldPoint);
+        double x = Mth.clamp(local.x, localBounds.minX, localBounds.maxX);
+        double y = Mth.clamp(local.y, localBounds.minY, localBounds.maxY);
+        double z = Mth.clamp(local.z, localBounds.minZ, localBounds.maxZ);
+        return toWorldPosition(new Vec3(x, y, z));
+    }
+
+    /** CN: 计算沿指定世界方向上的 OBB 支撑点（垂直轴保持居中以避免面接触偏移）。EN: Computes the OBB support point along a world direction. */
+    public Vec3 supportPoint(Vec3 worldDirection) {
+        Objects.requireNonNull(worldDirection, "worldDirection");
+        ObbProjection proj = ObbProjection.of(this);
+        double dx = worldDirection.x * proj.axisX.x + worldDirection.y * proj.axisX.y + worldDirection.z * proj.axisX.z;
+        double dy = worldDirection.x * proj.axisY.x + worldDirection.y * proj.axisY.y + worldDirection.z * proj.axisY.z;
+        double dz = worldDirection.x * proj.axisZ.x + worldDirection.y * proj.axisZ.y + worldDirection.z * proj.axisZ.z;
+        double sx = Math.abs(dx) <= 1.0E-6 ? 0.0 : (dx > 0.0 ? proj.extentX : -proj.extentX);
+        double sy = Math.abs(dy) <= 1.0E-6 ? 0.0 : (dy > 0.0 ? proj.extentY : -proj.extentY);
+        double sz = Math.abs(dz) <= 1.0E-6 ? 0.0 : (dz > 0.0 ? proj.extentZ : -proj.extentZ);
+        return new Vec3(
+                proj.center.x + proj.axisX.x * sx + proj.axisY.x * sy + proj.axisZ.x * sz,
+                proj.center.y + proj.axisX.y * sx + proj.axisY.y * sy + proj.axisZ.y * sz,
+                proj.center.z + proj.axisX.z * sx + proj.axisY.z * sy + proj.axisZ.z * sz);
+    }
+
+    /**
+     * CN: 为两个已重叠 OBB 估算位于交叠区域内的世界空间接触点。
+     * EN: Estimates a world-space contact point inside the overlap region of two intersecting OBBs.
+     */
+    public Vec3 estimateContactPoint(ObbGeometry other, Overlap overlap) {
+        Objects.requireNonNull(other, "other");
+        Objects.requireNonNull(overlap, "overlap");
+        Vec3 normal = overlap.normal();
+        Vec3 supportA = supportPoint(normal.scale(-1.0));
+        Vec3 supportB = other.supportPoint(normal);
+        Vec3 onB = other.closestPoint(supportA);
+        Vec3 onA = closestPoint(supportB);
+        return onA.add(onB).scale(0.5);
+    }
+
     /** CN: 从本地长方体和世界仿射变换创建几何快照。EN: Creates box geometry from local bounds and a world affine transform. */
     public static ObbGeometry fromLocalBounds(AABB localBounds, Matrix4f localToWorld) {
         Matrix4f transform = new Matrix4f(localToWorld);

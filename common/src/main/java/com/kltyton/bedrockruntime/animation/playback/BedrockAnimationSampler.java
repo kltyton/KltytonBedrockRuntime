@@ -1,5 +1,6 @@
 package com.kltyton.bedrockruntime.animation.playback;
 
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 
@@ -8,19 +9,21 @@ import com.kltyton.bedrockruntime.animation.pose.PoseBuffer;
 import com.kltyton.bedrockruntime.animation.pose.SkeletonBinding;
 import com.kltyton.bedrockruntime.model.bedrock.BedrockAnimationClip;
 import com.kltyton.bedrockruntime.model.bedrock.BedrockMolangContext;
+import com.kltyton.bedrockruntime.model.bedrock.CompiledAnimationClip;
 
 import org.joml.Vector3f;
 
 /**
- * Pure-Java {@link AnimationSampler} backed by parsed {@link BedrockAnimationClip} definitions.
+ * Pure-Java {@link AnimationSampler} backed by precompiled {@link CompiledAnimationClip} buffers (K13).
  *
  * <p>Produces GeckoLib/KBR-compatible pose channels in {@link PoseBuffer} on both server and client:
  * translation in mirrored-X pixels, rotation as absolute {@code bindRot + animRot} in ZYX radians,
- * and scale ratios.</p>
+ * and scale ratios, with cursor-hinted SoA sampling and zero per-frame bone-name hash lookups.</p>
  */
 public final class BedrockAnimationSampler implements AnimationSampler {
     private final Map<String, BedrockAnimationClip> clips;
     private final BedrockMolangContext molangContext;
+    private final Map<CompiledKey, CompiledEntry> compiledCache = new HashMap<>();
     private final Vector3f scratch = new Vector3f();
 
     public BedrockAnimationSampler(Map<String, BedrockAnimationClip> clips, BedrockMolangContext molangContext) {
@@ -34,6 +37,18 @@ public final class BedrockAnimationSampler implements AnimationSampler {
 
     public BedrockAnimationClip clip(String animation) {
         return clips.get(animation);
+    }
+
+    public CompiledAnimationClip compiledClip(String animation, SkeletonBinding binding) {
+        BedrockAnimationClip clip = clips.get(animation);
+        if (clip == null || binding == null) {
+            return null;
+        }
+        CompiledEntry entry = compiledCache.computeIfAbsent(new CompiledKey(animation, binding), key -> {
+            CompiledAnimationClip compiled = CompiledAnimationClip.compile(clip, binding);
+            return new CompiledEntry(compiled, compiled.createCursorArray());
+        });
+        return entry.clip;
     }
 
     @Override
@@ -55,36 +70,28 @@ public final class BedrockAnimationSampler implements AnimationSampler {
             localTime = Math.max(0.0, Math.min(length, seconds));
         }
 
-        molangContext.setAnimTime(localTime);
-        molangContext.clearTemporaries();
         SkeletonBinding binding = target.binding();
-        for (BedrockAnimationClip.BoneTimeline timeline : clip.boneTimelines().values()) {
-            int boneIndex = binding.indexOf(timeline.boneName());
-            if (boneIndex < 0) {
-                continue;
-            }
-            if (timeline.position() != null) {
-                Vector3f pos = timeline.position().sample(localTime, molangContext, scratch);
-                target.setTranslation(boneIndex, -pos.x, pos.y, pos.z);
-            }
-            if (timeline.rotation() != null) {
-                Vector3f rotDeg = timeline.rotation().sample(localTime, molangContext, scratch);
-                SkeletonBinding.Bone bindBone = binding.bone(boneIndex);
-                float rx = bindBone.bindRotX() + (float) Math.toRadians(-rotDeg.x);
-                float ry = bindBone.bindRotY() + (float) Math.toRadians(-rotDeg.y);
-                float rz = bindBone.bindRotZ() + (float) Math.toRadians(rotDeg.z);
-                target.setRotation(boneIndex, rx, ry, rz);
-            }
-            if (timeline.scale() != null) {
-                Vector3f scale = timeline.scale().sample(localTime, molangContext, scratch);
-                target.setScale(boneIndex, scale.x, scale.y, scale.z);
-            }
+        CompiledEntry entry = compiledCache.computeIfAbsent(new CompiledKey(animation, binding), key -> {
+            CompiledAnimationClip compiled = CompiledAnimationClip.compile(clip, binding);
+            return new CompiledEntry(compiled, compiled.createCursorArray());
+        });
+
+        if (!entry.clip.isPureConstant()) {
+            molangContext.setAnimTime(localTime);
+            molangContext.clearTemporaries();
         }
+        entry.clip.sample(localTime, molangContext, entry.cursorHints, target, scratch);
     }
 
     @Override
     public double duration(String animation) {
         BedrockAnimationClip clip = clips.get(animation);
         return clip == null ? 0.0 : clip.lengthSeconds();
+    }
+
+    private record CompiledKey(String animation, SkeletonBinding binding) {
+    }
+
+    private record CompiledEntry(CompiledAnimationClip clip, int[] cursorHints) {
     }
 }

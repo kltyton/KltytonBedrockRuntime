@@ -51,6 +51,11 @@ public final class GraphRuntime {
     private long cachedFrameId = Long.MIN_VALUE;
     private long cachedSecondsBits = Long.MIN_VALUE;
     private boolean hasFrameCache;
+    private long poseCacheHits;
+
+    public long poseCacheHits() {
+        return poseCacheHits;
+    }
 
     public GraphRuntime(GraphDefinition definition) {
         this.definition = Objects.requireNonNull(definition, "definition");
@@ -157,6 +162,9 @@ public final class GraphRuntime {
 
     private PoseBuffer evaluateNode(String id, double seconds, AnimationSampler sampler) {
         if (evaluatedNodes.contains(id)) {
+            if (definition.node(id) instanceof GraphDefinition.PoseCacheNode) {
+                poseCacheHits++;
+            }
             return nodePose(id);
         }
         GraphDefinition.Node node = definition.node(id);
@@ -280,6 +288,12 @@ public final class GraphRuntime {
             PoseBuffer source = evaluateNode(mask.node(), seconds, sampler);
             BoneMask boneMask = maskCache.computeIfAbsent(id, ignored -> buildMask(mask));
             PoseBlender.mask(source, boneMask, out);
+            evaluatedNodes.add(id);
+            return out;
+        }
+        if (node instanceof GraphDefinition.PoseCacheNode cache) {
+            PoseBuffer source = evaluateNode(cache.source(), seconds, sampler);
+            out.copyFrom(source);
             evaluatedNodes.add(id);
             return out;
         }

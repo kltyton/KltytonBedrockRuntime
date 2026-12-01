@@ -157,6 +157,10 @@ public final class GL4CompiledGeometry {
                                         .uv2(packedLight)
                                         .normal(normalX, normalY, normalZ)
                                         .endVertex());
+                if (com.kltyton.bedrockruntime.client.model.mesh.PolyMeshEmissiveRecorder.isRecording()) {
+                    com.kltyton.bedrockruntime.client.model.mesh.PolyMeshEmissiveRecorder.record(
+                            poseStack.last().pose(), poseStack.last().normal(), group.mesh(), plan.doubleSided(), color);
+                }
                 rendered = true;
             }
             return rendered;

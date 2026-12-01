@@ -148,6 +148,10 @@ public final class GL4CompiledGeometry {
                 }
                 MeshVertexEmitter.emit(group.mesh(), poseStack.last().pose(), poseStack.last().normal(), color,
                         light, overlay, plan.doubleSided(), buffer::addVertex);
+                if (com.kltyton.bedrockruntime.client.model.mesh.PolyMeshEmissiveRecorder.isRecording()) {
+                    com.kltyton.bedrockruntime.client.model.mesh.PolyMeshEmissiveRecorder.record(
+                            poseStack.last().pose(), poseStack.last().normal(), group.mesh(), plan.doubleSided(), color);
+                }
                 rendered = true;
             }
             return rendered;

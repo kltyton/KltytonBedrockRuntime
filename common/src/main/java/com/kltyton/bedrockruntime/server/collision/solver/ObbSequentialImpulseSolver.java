@@ -1,5 +1,6 @@
 package com.kltyton.bedrockruntime.server.collision.solver;
 
+import com.kltyton.bedrockruntime.api.data.builtin.material.ObbCollisionMaterial;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
 
@@ -27,22 +28,37 @@ public final class ObbSequentialImpulseSolver {
     }
 
     public static Solution solveHard(Contact contact, double previousNormalImpulse) {
+        return solveHardWithMaterial(contact, previousNormalImpulse, ObbCollisionMaterial.DEFAULT, Vec3.ZERO);
+    }
+
+    /**
+     * Solves a hard OBB contact using explicit {@link ObbCollisionMaterial} friction/restitution
+     * and optional dynamic {@code boneSurfaceVelocity} (K28 & K29).
+     */
+    public static Solution solveHardWithMaterial(Contact contact, double previousNormalImpulse,
+                                                 ObbCollisionMaterial material, Vec3 boneSurfaceVelocity) {
         Vec3 normal = normalized(contact.normal());
         double inverseMassSum = contact.firstInverseMass() + contact.secondInverseMass();
         if (normal == Vec3.ZERO || inverseMassSum <= EPSILON) {
             return Solution.ZERO;
         }
+        ObbCollisionMaterial mat = material == null ? ObbCollisionMaterial.DEFAULT : material;
+        Vec3 surfVel = boneSurfaceVelocity == null ? Vec3.ZERO : boneSurfaceVelocity.scale(mat.surfaceVelocityScale());
 
-        Vec3 relativeVelocity = contact.firstVelocity().subtract(contact.secondVelocity());
+        Vec3 relativeVelocity = contact.firstVelocity().subtract(contact.secondVelocity()).subtract(surfVel);
         double normalVelocity = relativeVelocity.dot(normal);
         double bias = contact.verticalSupport()
                 ? 0.0
                 : Math.min(HARD_MAX_BIAS,
                         Math.max(0.0, contact.penetration() - HARD_SLOP) * HARD_BAUMGARTE);
+        double restitutionSpeed = (!contact.verticalSupport() && mat.restitution() > 0.0 && normalVelocity < -0.15)
+                ? (-mat.restitution() * normalVelocity)
+                : 0.0;
+        double maxImpulse = HARD_MAX_IMPULSE * (1.0 + mat.restitution());
         double normalImpulse = Mth.clamp(
-                (Math.max(0.0, -normalVelocity) + bias) / inverseMassSum,
+                (Math.max(0.0, -normalVelocity) + Math.max(bias, restitutionSpeed)) / inverseMassSum,
                 0.0,
-                HARD_MAX_IMPULSE);
+                maxImpulse);
 
         Vec3 firstDelta = normal.scale(normalImpulse * contact.firstInverseMass());
         Vec3 secondDelta = normal.scale(-normalImpulse * contact.secondInverseMass());
@@ -52,7 +68,11 @@ public final class ObbSequentialImpulseSolver {
         double tangentSpeed = tangentVelocity.length();
         if (tangentSpeed > EPSILON) {
             double contactLoad = Math.max(normalImpulse, Math.max(0.0, previousNormalImpulse) * 0.5);
-            double tangentImpulse = Math.min(tangentSpeed / inverseMassSum, HARD_FRICTION * contactLoad);
+            double desiredImpulse = tangentSpeed / inverseMassSum;
+            double maxStatic = mat.staticFriction() * contactLoad;
+            double tangentImpulse = desiredImpulse <= maxStatic
+                    ? desiredImpulse
+                    : Math.min(desiredImpulse, mat.dynamicFriction() * contactLoad);
             Vec3 tangentDirection = tangentVelocity.scale(-1.0 / tangentSpeed);
             firstDelta = firstDelta.add(tangentDirection.scale(tangentImpulse * contact.firstInverseMass()));
             secondDelta = secondDelta.add(tangentDirection.scale(-tangentImpulse * contact.secondInverseMass()));

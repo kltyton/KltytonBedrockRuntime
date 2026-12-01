@@ -69,6 +69,45 @@ public final class EnhancedBakedGeoModel extends BakedGeoModel {
         }
     }
 
+    /**
+     * Emits only {@code poly_mesh} geometry for this already-posed model into a fullbright emissive
+     * overlay {@link VertexConsumer}. Preserves bone hierarchy visibility and double-sided flags
+     * across both {@code TREE} and {@code BAKED} modes.
+     */
+    public <R extends GeoRenderState> void renderEmissivePolyMeshes(RenderPassInfo<R> pass, VertexConsumer consumer,
+                                                                    int fullBrightLight, int overlay, int color) {
+        if (extension.meshes().isEmpty()) {
+            return;
+        }
+        PoseStack poses = pass.poseStack();
+        for (GeoBone root : topLevelBones()) {
+            renderEmissiveBone(root, poses, consumer, fullBrightLight, overlay, color);
+        }
+    }
+
+    private void renderEmissiveBone(GeoBone bone, PoseStack poses, VertexConsumer consumer,
+                                    int light, int overlay, int color) {
+        poses.pushPose();
+        try {
+            RenderUtil.prepMatrixForBone(poses, bone);
+            boolean hidden = bone.frameSnapshot != null && bone.frameSnapshot.isHidden();
+            if (!hidden) {
+                TriangleMesh mesh = extension.meshes().get(bone.name());
+                if (mesh != null && mesh.triangleCount() > 0) {
+                    MeshVertexEmitter.emit(mesh, poses.last().pose(), poses.last().normal(), color,
+                            light, overlay, extension.doubleSided(), consumer::addVertex);
+                }
+            }
+            if (bone.frameSnapshot == null || !bone.frameSnapshot.areChildrenHidden()) {
+                for (GeoBone child : bone.children()) {
+                    renderEmissiveBone(child, poses, consumer, light, overlay, color);
+                }
+            }
+        } finally {
+            poses.popPose();
+        }
+    }
+
     private static void bind(GeoBone bone, int parent, List<SkeletonBinding.Bone> bones) {
         int index = bones.size();
         bones.add(new SkeletonBinding.Bone(bone.name(), parent < 0 ? null : bones.get(parent).name(), bone.pivotX(), bone.pivotY(), bone.pivotZ(),

@@ -14,16 +14,16 @@
 
 | Minecraft | 库版本 | 加载器 | Java | GeckoLib | 目标工程 |
 | --- | --- | --- | --- | --- | --- |
-| 26.3 | 0.5.0-lite | Fabric | 25 | 5.5.7 | [fabric-26.3](targets/fabric-26.3) |
-| 26.3 | 0.5.0-lite | NeoForge | 25 | 5.5.7 | [neoforge-26.3](targets/neoforge-26.3) |
-| 26.2 | 0.5.0-lite | Fabric | 25 | 5.5.3 | [fabric-26.2](targets/fabric-26.2) |
-| 26.2 | 0.5.0-lite | NeoForge | 25 | 5.5.3 | [neoforge-26.2](targets/neoforge-26.2) |
-| 26.1.2 | 0.5.0-lite | Fabric | 25 | 5.5.2 | [fabric-26.1.2](targets/fabric-26.1.2) |
-| 26.1.2 | 0.5.0-lite | NeoForge | 25 | 5.5.2 | [neoforge-26.1.2](targets/neoforge-26.1.2) |
-| 1.21.1 | 0.5.0-lite | Fabric | 21 | 4.9.2 | [fabric-1.21.1](targets/fabric-1.21.1) |
-| 1.21.1 | 0.5.0-lite | NeoForge | 21 | 4.9.2 | [neoforge-1.21.1](targets/neoforge-1.21.1) |
-| 1.20.1 | 0.5.0-lite | Fabric | 17 | 4.8.4 | [fabric-1.20.1](targets/fabric-1.20.1) |
-| 1.20.1 | 0.5.0-lite | Forge | 17 | 4.8.4 | [forge-1.20.1](targets/forge-1.20.1) |
+| 26.3 | 0.5.1-lite | Fabric | 25 | 5.5.7 | [fabric-26.3](targets/fabric-26.3) |
+| 26.3 | 0.5.1-lite | NeoForge | 25 | 5.5.7 | [neoforge-26.3](targets/neoforge-26.3) |
+| 26.2 | 0.5.1-lite | Fabric | 25 | 5.5.3 | [fabric-26.2](targets/fabric-26.2) |
+| 26.2 | 0.5.1-lite | NeoForge | 25 | 5.5.3 | [neoforge-26.2](targets/neoforge-26.2) |
+| 26.1.2 | 0.5.1-lite | Fabric | 25 | 5.5.2 | [fabric-26.1.2](targets/fabric-26.1.2) |
+| 26.1.2 | 0.5.1-lite | NeoForge | 25 | 5.5.2 | [neoforge-26.1.2](targets/neoforge-26.1.2) |
+| 1.21.1 | 0.5.1-lite | Fabric | 21 | 4.9.2 | [fabric-1.21.1](targets/fabric-1.21.1) |
+| 1.21.1 | 0.5.1-lite | NeoForge | 21 | 4.9.2 | [neoforge-1.21.1](targets/neoforge-1.21.1) |
+| 1.20.1 | 0.5.1-lite | Fabric | 17 | 4.8.4 | [fabric-1.20.1](targets/fabric-1.20.1) |
+| 1.20.1 | 0.5.1-lite | Forge | 17 | 4.8.4 | [forge-1.20.1](targets/forge-1.20.1) |
 
 GeckoLib 一列为最低版本，同一 Minecraft 版本的后续 GeckoLib 版本同样可用。
 
@@ -43,7 +43,8 @@ GeckoLib 一列为最低版本，同一 Minecraft 版本的后续 GeckoLib 版�
 - **OBB 空间索引与多级求值 LOD**：维度级 3D 空间哈希网格（`SpatialHashGrid`）+ 可原地 refit 的实体内 `ObbBvhTree` 剪枝；配合带战斗防降级保护的多级 `EntityLodScheduler`（`L0_FULL` 至 `L3_DORMANT`）。
 - **动画状态机、同步组、IK、约束、程序化动画与重定向**：提供带参数守卫、打断与 `SyncGroupRuntime` 标记相位对齐的动画状态机；两骨解析 IK、多骨 FABRIK、Aim IK 与铰链/摆扭/父子/拷贝约束；弹簧阻尼链、惯性滞后与脚步锁地程序化层（`ModelConsumer.PROCEDURAL`）；以及跨骨架 `PoseRetargeter`。
 - **Bone Socket、原版寻路与可选 XPBD Ragdoll**：通用运行时 `BoneSockets` 支持将实体/物品/子模型/粒子挂载至骨骼或 Locator；原版 `WalkNodeEvaluator`/`PathNavigation` 兼容 `CompoundShape` 斜坡与 `CARRIES_ENTITIES` 移动 OBB 平台；按实体 opt-in 的 XPBD 多体 Ragdoll 物理支持方块/OBB 碰撞、休眠与局部受击混合。
-- **GPU 模型实例化、GPU 骨骼蒙皮与 OIT**：56 字节交错蒙皮网格、3×4 骨骼矩阵调色板与 64 字节逐实例合批器，全 10 目标提供原生 GPU 后端（26.3 Renderpearl Vulkan/GL + Wavelet OIT、26.2 Blaze3D `stepRate=1` + `TEXEL_BUFFER`、26.1.2/1.21.1/1.20.1 OpenGL 3.2 Core），检测到 Iris 等外部着色器包时自动安全回退。
+- **GPU 驱动实体渲染、蒙皮、OIT 与 `poly_mesh` 自发光层**：提供 56 字节交错蒙皮网格、多级 `SkinnedMeshLodGenerator`/`GpuLodSelector`、`GpuFrustumCuller`、支持反转 Z 与标准 Z 的 `HiZOcclusionCuller`、`GpuInstanceCompactor`、20 字节 `IndirectDrawCommandBuffer`、零偏移 `BonePalettePool`、`PersistentGeometryBuffer`、`MaterialBatchSorter`、帧栅栏 `GpuResourceLifecycle`、三段解耦 `DecoupledRenderPipeline`（Extraction -> Submission -> Drawing）以及全 10 端 `poly_mesh` 可选 `_e.png` 全亮自发光渲染层（26.3 Renderpearl Vulkan/GL + Wavelet OIT + 原生 `drawIndexedIndirect`、26.2 Blaze3D、26.1.2/1.21.1/1.20.1 OpenGL 3.2/4.3），检测到 Iris 等外部着色器包时自动安全回退。
+- **大规模服务端动画、原生模型物理与高级动画运行时**：服务端优化涵盖脏骨骼传播（`DirtyBoneTracker`）、`SharedPoseCache`、预编译 SoA 轨道（`CompiledAnimationClip`）、Molang 常量折叠与缓存、`BoneDependencyMask`、SAH 自适应 `ObbBvhTree`、`CollisionQueryBatcher`、延迟补偿 `PoseHistoryBuffer`、不可变输入 `ParallelPoseEvaluator`、`TickBudgetScheduler` 与 `ServerClientParityVerifier`；原生模型物理涵盖 4 点持久接触流形与 Warm Starting、旋转 CCD（`RotationalCcdSolver`）、6-DOF `MovingReferenceFrame`、多关节碰撞、`BoneSurfaceVelocity`、`ObbCollisionMaterial`、可破坏部位（`DestructibleModelParts`）、`DynamicCompoundShape`、寻路净空计算、XPBD 分岛休眠深化及 `HybridCollisionResolver`；高级动画运行时新增 `Inertializer`、`DistanceMatcher`、`StrideWarper`/`OrientationWarper`/`SlopeWarper`、多层动画图、`AnimationMontage`/`MontagePlayer`、`PoseCacheNode`、`CompiledAnimationGraph`、支持热重载的独立 `animation_graphs/*.json`、可选纯视觉 `GpuAnimationSampler`，以及跨项目零硬依赖的 `api.interop` / `api.metrics` / `api.capability` 契约层。
 - **Bedrock 粒子与模型粒子：** 加载 `particle_definitions/*.json` 效果定义，通过源码内置的 mochafloats 运行时求值 Molang 表达式，并渲染 billboard 粒子或由原版 cube、GeckoLib 几何、`poly_mesh` 网格驱动的 `model_appearance` 模型粒子。
 
 ## 安装
@@ -54,7 +55,7 @@ GeckoLib 一列为最低版本，同一 Minecraft 版本的后续 GeckoLib 版�
 
 ## Maven 坐标
 
-0.5.0-lite 使用 `com.kltyton` Maven 组。公共 API 模块为 `kltyton_bedrock_runtime-common-<minecraft>`；各加载器模块为 `kltyton_bedrock_runtime-<loader>-<minecraft>`。加载器产物是运行时模组 JAR，common 产物提供编译期 API 类型。以 NeoForge 26.3 为例：
+0.5.1-lite 使用 `com.kltyton` Maven 组。公共 API 模块为 `kltyton_bedrock_runtime-common-<minecraft>`；各加载器模块为 `kltyton_bedrock_runtime-<loader>-<minecraft>`。加载器产物是运行时模组 JAR，common 产物提供编译期 API 类型。以 NeoForge 26.3 为例：
 
 ```groovy
 repositories {
@@ -68,8 +69,8 @@ repositories {
 }
 
 dependencies {
-    compileOnly 'com.kltyton:kltyton_bedrock_runtime-common-26.3:0.5.0-lite'
-    runtimeOnly 'com.kltyton:kltyton_bedrock_runtime-neoforge-26.3:0.5.0-lite'
+    compileOnly 'com.kltyton:kltyton_bedrock_runtime-common-26.3:0.5.1-lite'
+    runtimeOnly 'com.kltyton:kltyton_bedrock_runtime-neoforge-26.3:0.5.1-lite'
 }
 ```
 

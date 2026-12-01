@@ -16,6 +16,7 @@ import com.kltyton.bedrockruntime.client.render.gpu.instancing.GpuMaterialMode;
 import com.kltyton.bedrockruntime.client.render.gpu.instancing.GpuModelRenderBackend;
 import com.kltyton.bedrockruntime.client.render.gpu.instancing.InstanceData;
 import com.kltyton.bedrockruntime.client.render.gpu.instancing.InstancedBatchKey;
+import com.kltyton.bedrockruntime.client.render.gpu.memory.GpuResourceLifecycle;
 import com.kltyton.bedrockruntime.client.render.gpu.skinning.SkinnedMeshData;
 import com.kltyton.bedrockruntime.particle.BedrockParticles;
 import com.mojang.blaze3d.GpuFormat;
@@ -100,17 +101,21 @@ public final class GpuModelBackend implements GpuModelRenderBackend {
     }
 
     private void buildAndRegister(Consumer<RenderPipeline> registerPipeline) {
-        RenderPipeline solidCulled = buildVariant("gpu_model_solid", RenderPipelines.ENTITY_SOLID, true, false, false);
-        RenderPipeline solidDouble = buildVariant("gpu_model_solid_nocull", RenderPipelines.ENTITY_SOLID, false, false, false);
-        RenderPipeline cutoutCulled = buildVariant("gpu_model_cutout", RenderPipelines.ENTITY_CUTOUT_CULL, true, true, false);
-        RenderPipeline cutoutDouble = buildVariant("gpu_model_cutout_nocull", RenderPipelines.ENTITY_CUTOUT, false, true, false);
-        RenderPipeline transCulled = buildVariant("gpu_model_translucent", RenderPipelines.ENTITY_TRANSLUCENT_CULL, true, false, true);
-        RenderPipeline transDouble = buildVariant("gpu_model_translucent_nocull", RenderPipelines.ENTITY_TRANSLUCENT, false, false, true);
+        RenderPipeline solidCulled = buildVariant("gpu_model_solid", RenderPipelines.ENTITY_SOLID, true, false, false, false);
+        RenderPipeline solidDouble = buildVariant("gpu_model_solid_nocull", RenderPipelines.ENTITY_SOLID, false, false, false, false);
+        RenderPipeline cutoutCulled = buildVariant("gpu_model_cutout", RenderPipelines.ENTITY_CUTOUT_CULL, true, true, false, false);
+        RenderPipeline cutoutDouble = buildVariant("gpu_model_cutout_nocull", RenderPipelines.ENTITY_CUTOUT, false, true, false, false);
+        RenderPipeline emissiveCulled = buildVariant("gpu_model_emissive", RenderPipelines.ENTITY_TRANSLUCENT_CULL, true, false, false, true);
+        RenderPipeline emissiveDouble = buildVariant("gpu_model_emissive_nocull", RenderPipelines.ENTITY_TRANSLUCENT, false, false, false, true);
+        RenderPipeline transCulled = buildVariant("gpu_model_translucent", RenderPipelines.ENTITY_TRANSLUCENT_CULL, true, false, true, false);
+        RenderPipeline transDouble = buildVariant("gpu_model_translucent_nocull", RenderPipelines.ENTITY_TRANSLUCENT, false, false, true, false);
 
         registerPipeline.accept(solidCulled);
         registerPipeline.accept(solidDouble);
         registerPipeline.accept(cutoutCulled);
         registerPipeline.accept(cutoutDouble);
+        registerPipeline.accept(emissiveCulled);
+        registerPipeline.accept(emissiveDouble);
         registerPipeline.accept(transCulled);
         registerPipeline.accept(transDouble);
 
@@ -118,6 +123,8 @@ public final class GpuModelBackend implements GpuModelRenderBackend {
         doubleSidedPipelines.put(GpuMaterialMode.SOLID, solidDouble);
         culledPipelines.put(GpuMaterialMode.CUTOUT, cutoutCulled);
         doubleSidedPipelines.put(GpuMaterialMode.CUTOUT, cutoutDouble);
+        culledPipelines.put(GpuMaterialMode.EMISSIVE, emissiveCulled);
+        doubleSidedPipelines.put(GpuMaterialMode.EMISSIVE, emissiveDouble);
         culledPipelines.put(GpuMaterialMode.TRANSLUCENT, transCulled);
         doubleSidedPipelines.put(GpuMaterialMode.TRANSLUCENT, transDouble);
         culledPipelines.put(GpuMaterialMode.OIT_TRANSLUCENT, transCulled);
@@ -125,7 +132,15 @@ public final class GpuModelBackend implements GpuModelRenderBackend {
     }
 
     private RenderPipeline buildVariant(String name, RenderPipeline template, boolean cull,
-                                        boolean cutout, boolean translucent) {
+                                        boolean cutout, boolean translucent, boolean emissive) {
+        ColorTargetState colorState;
+        if (emissive) {
+            colorState = new ColorTargetState(BlendFunction.ADDITIVE);
+        } else if (translucent) {
+            colorState = new ColorTargetState(BlendFunction.TRANSLUCENT);
+        } else {
+            colorState = new ColorTargetState(Optional.empty(), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_COLOR);
+        }
         RenderPipeline.Builder builder = RenderPipeline.builder()
                 .withLocation(BedrockParticles.asResource("pipeline/" + name))
                 .withVertexShader(VERTEX_SHADER)
@@ -134,10 +149,8 @@ public final class GpuModelBackend implements GpuModelRenderBackend {
                 .withVertexBinding(1, INSTANCE_FORMAT)
                 .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
                 .withCull(cull)
-                .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, !translucent))
-                .withColorTargetState(translucent
-                        ? new ColorTargetState(BlendFunction.TRANSLUCENT)
-                        : new ColorTargetState(Optional.empty(), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_COLOR));
+                .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, !(translucent || emissive)))
+                .withColorTargetState(colorState);
         for (BindGroupLayout layout : template.getBindGroupLayouts()) {
             builder.withBindGroupLayout(layout);
         }
@@ -263,7 +276,11 @@ public final class GpuModelBackend implements GpuModelRenderBackend {
                 GpuBuffer.USAGE_INDEX | GpuBuffer.USAGE_COPY_DST, mesh.createIndexBuffer());
         UploadedMesh created = new UploadedMesh(vb, ib, mesh.indexCount());
         UploadedMesh previous = uploadedMeshes.put(cacheKey, created);
-        if (previous != null) previous.close();
+        if (previous != null) {
+            GpuResourceLifecycle.global().deferRelease("blaze3d_mesh_" + mesh.meshId(),
+                    (long) mesh.vertexCount() * SkinnedMeshData.VERTEX_STRIDE_BYTES + (long) mesh.indexCount() * 4L,
+                    previous::close);
+        }
         return created;
     }
 

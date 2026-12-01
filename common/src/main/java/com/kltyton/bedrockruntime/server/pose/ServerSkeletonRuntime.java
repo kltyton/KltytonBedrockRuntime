@@ -43,6 +43,8 @@ public final class ServerSkeletonRuntime {
     private final Map<String, AnimationPlaybackClock> controllers = new LinkedHashMap<>();
     private final PoseBuffer poseBuffer;
     private final PoseBuffer scratchPose;
+    private final DirtyBoneTracker dirtyBoneTracker;
+    private BoneDependencyMask dependencyMask;
     private final List<PosePostProcessor> postProcessors = new ArrayList<>();
     private final Map<String, Vec3> previousBonePositions = new LinkedHashMap<>();
     private GraphRuntime graphRuntime;
@@ -64,9 +66,23 @@ public final class ServerSkeletonRuntime {
         this.sampler = new BedrockAnimationSampler(this.clips, this.molangContext);
         this.poseBuffer = new PoseBuffer(model.skeleton());
         this.scratchPose = new PoseBuffer(model.skeleton());
+        this.dirtyBoneTracker = new DirtyBoneTracker(model.skeleton());
         if (graphDefinition != null) {
             this.graphRuntime = new GraphRuntime(graphDefinition);
         }
+    }
+
+    public DirtyBoneTracker dirtyBoneTracker() {
+        return dirtyBoneTracker;
+    }
+
+    public BoneDependencyMask dependencyMask() {
+        return dependencyMask;
+    }
+
+    public void setDependencyMask(BoneDependencyMask dependencyMask) {
+        this.dependencyMask = dependencyMask;
+        this.dirtyBoneTracker.invalidateAll();
     }
 
     public String animationResourceId() {
@@ -93,6 +109,7 @@ public final class ServerSkeletonRuntime {
                 clock.replaceClipPreservingPhase(this.clips.get(current.name()));
             }
         }
+        this.dirtyBoneTracker.invalidateAll();
     }
 
     public BedrockModelAsset model() {

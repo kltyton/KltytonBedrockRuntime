@@ -53,6 +53,18 @@ public final class ServerWorldPoseBuilder {
     public static Result evaluate(Entity entity, BedrockModelAsset asset, PoseBuffer pose,
                                   Matrix4f rootWorldTransform, Map<String, Vec3> previousBonePositions,
                                   double deltaSeconds) {
+        return evaluateIncremental(entity, asset, pose, rootWorldTransform, previousBonePositions,
+                deltaSeconds, null, null);
+    }
+
+    /**
+     * Evaluates world-space bone matrices, locators, velocities, and OBB parts with optional
+     * {@link DirtyBoneTracker} (K11) and {@link BoneDependencyMask} (K15) pruning.
+     */
+    public static Result evaluateIncremental(Entity entity, BedrockModelAsset asset, PoseBuffer pose,
+                                             Matrix4f rootWorldTransform, Map<String, Vec3> previousBonePositions,
+                                             double deltaSeconds, DirtyBoneTracker dirtyTracker,
+                                             BoneDependencyMask dependencyMask) {
         SkeletonBinding skeleton = asset.skeleton();
         int boneCount = skeleton.size();
         Matrix4f[] worldByIndex = new Matrix4f[boneCount];
@@ -69,13 +81,24 @@ public final class ServerWorldPoseBuilder {
 
         BoneHitboxEntity hitboxEntity = entity instanceof BoneHitboxEntity bhe ? bhe : null;
 
-        for (int i = 0; i < boneCount; i++) {
-            SkeletonBinding.Bone bone = skeleton.bone(i);
-            int parentIndex = skeleton.parentIndex(i);
-            Matrix4f parentMatrix = parentIndex < 0 ? rootWorldTransform : worldByIndex[parentIndex];
+        if (dirtyTracker != null && dirtyTracker.boneCount() == boneCount) {
+            dirtyTracker.updateWorldMatrices(skeleton, pose, rootWorldTransform, dependencyMask);
+        }
 
-            Matrix4f local = localBoneMatrix(bone, pose, i, tmpTranslation, tmpRotation, tmpScale);
-            Matrix4f boneWorld = new Matrix4f(parentMatrix).mul(local);
+        for (int i = 0; i < boneCount; i++) {
+            if (dependencyMask != null && !dependencyMask.isRequired(i)) {
+                continue;
+            }
+            SkeletonBinding.Bone bone = skeleton.bone(i);
+            Matrix4f boneWorld;
+            if (dirtyTracker != null && dirtyTracker.boneCount() == boneCount) {
+                boneWorld = new Matrix4f(dirtyTracker.worldMatrix(i));
+            } else {
+                int parentIndex = skeleton.parentIndex(i);
+                Matrix4f parentMatrix = parentIndex < 0 ? rootWorldTransform : worldByIndex[parentIndex];
+                Matrix4f local = localBoneMatrix(bone, pose, i, tmpTranslation, tmpRotation, tmpScale);
+                boneWorld = new Matrix4f(parentMatrix).mul(local);
+            }
             worldByIndex[i] = boneWorld;
             boneWorlds.put(bone.name(), boneWorld);
 

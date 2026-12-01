@@ -86,6 +86,7 @@ public final class RoadmapVerificationSuite {
         run("Procedural Spring/Inertia + Retargeter Cross-Rig Scaling", RoadmapVerificationSuite::testProceduralAndRetargeting);
         run("XPBD Ragdoll Gravity, Joints, Floor Contact, Sleep & Impulse", RoadmapVerificationSuite::testXpbdRagdoll);
         run("Regression: JOML 1.10.5 ZYX Euler + Reload Hot-Swap + Socket Sync", RoadmapVerificationSuite::testCrossVerificationRegressions);
+        passed += RoadmapNextGenVerificationSuite.runAll();
         System.out.println("ALL " + passed + " ROADMAP VERIFICATION SUITES PASSED");
     }
 

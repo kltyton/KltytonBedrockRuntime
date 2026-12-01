@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.BiConsumer;
 
+import com.kltyton.bedrockruntime.api.interop.RenderCapability;
 import com.kltyton.bedrockruntime.client.render.gpu.skinning.BoneMatrixPaletteBuilder;
 import com.kltyton.bedrockruntime.client.render.gpu.skinning.SkinnedMeshData;
 
@@ -30,6 +31,17 @@ public final class GpuInstanceBatcher {
     public static void installBackend(GpuModelRenderBackend backend) {
         GpuModelRenderBackend previous = activeBackend;
         activeBackend = backend;
+        if (backend == null) {
+            RenderCapability.Holder.reset();
+        } else {
+            RenderCapability.Holder.install(() -> new RenderCapability.Snapshot(
+                    backend.backendName(),
+                    false,
+                    backend.supportsIndirectMultiDraw(),
+                    backend.supportsOit(),
+                    backend.supportsHardwareInstancing(),
+                    backend.supportsGpuSkinning()));
+        }
         if (previous != null && previous != backend) {
             previous.releaseAll();
         }

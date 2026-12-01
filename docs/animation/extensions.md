@@ -409,9 +409,9 @@ GeckoLib 4 targets:
 
 All ten targets share common code and publish compatible dependency version ranges. The adapters preserve native cubes, locators, logical bone names, controller callbacks, and capture/query data.
 
-## `0.5.0-lite` Animation Runtime Subsystems
+## `0.5.1-lite` Animation Runtime Subsystems
 
-Beyond the GeckoLib graph extension, `0.5.0-lite` adds pure-Java animation and pose-processing modules shared across client and server:
+Beyond the GeckoLib graph extension, `0.5.1-lite` adds pure-Java animation and pose-processing modules shared across client and server:
 
 ### State machines and sync groups (`animation.statemachine`, `animation.sync`)
 

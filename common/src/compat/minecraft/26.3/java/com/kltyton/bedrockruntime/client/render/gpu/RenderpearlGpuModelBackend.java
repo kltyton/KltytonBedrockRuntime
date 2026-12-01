@@ -11,11 +11,15 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
 import com.kltyton.bedrockruntime.Constants;
+import com.kltyton.bedrockruntime.client.render.gpu.indirect.GpuInstanceCompactor;
+import com.kltyton.bedrockruntime.client.render.gpu.indirect.IndirectDrawCommandBuffer;
 import com.kltyton.bedrockruntime.client.render.gpu.instancing.GpuInstanceBatcher;
 import com.kltyton.bedrockruntime.client.render.gpu.instancing.GpuMaterialMode;
 import com.kltyton.bedrockruntime.client.render.gpu.instancing.GpuModelRenderBackend;
 import com.kltyton.bedrockruntime.client.render.gpu.instancing.InstanceData;
 import com.kltyton.bedrockruntime.client.render.gpu.instancing.InstancedBatchKey;
+import com.kltyton.bedrockruntime.client.render.gpu.memory.GpuResourceLifecycle;
+import com.kltyton.bedrockruntime.client.render.gpu.memory.PersistentGeometryBuffer;
 import com.kltyton.bedrockruntime.client.render.gpu.skinning.SkinnedMeshData;
 import com.kltyton.bedrockruntime.particle.BedrockParticles;
 import com.mojang.blaze3d.pipeline.RenderTarget;
@@ -100,6 +104,9 @@ public final class RenderpearlGpuModelBackend implements GpuModelRenderBackend {
     private final Map<MeshCacheKey, UploadedMesh> uploadedMeshes = new ConcurrentHashMap<>();
     private final GpuBuffer[] bonePaletteRing = new GpuBuffer[PALETTE_RING_SIZE];
     private int bonePaletteRingCursor;
+    private final GpuBuffer[] indirectCommandRing = new GpuBuffer[PALETTE_RING_SIZE];
+    private int indirectCommandRingCursor;
+    private UploadedMergedGeometry uploadedMergedGeometry;
     private OitTargetBundle oitTargets;
 
     private RenderpearlGpuModelBackend() {
@@ -117,17 +124,21 @@ public final class RenderpearlGpuModelBackend implements GpuModelRenderBackend {
 
     private void buildAndRegister(Consumer<RenderPipeline> registerPipeline,
                                   Consumer<OitPipelineSet> registerOitSet) {
-        RenderPipeline solidCulled = buildVariant("gpu_model_solid", RenderPipelines.ENTITY_SOLID, true, false, false);
-        RenderPipeline solidDouble = buildVariant("gpu_model_solid_nocull", RenderPipelines.ENTITY_SOLID, false, false, false);
-        RenderPipeline cutoutCulled = buildVariant("gpu_model_cutout", RenderPipelines.ENTITY_CUTOUT_CULL, true, true, false);
-        RenderPipeline cutoutDouble = buildVariant("gpu_model_cutout_nocull", RenderPipelines.ENTITY_CUTOUT, false, true, false);
-        RenderPipeline transCulled = buildVariant("gpu_model_translucent", RenderPipelines.ENTITY_TRANSLUCENT_CULL, true, false, true);
-        RenderPipeline transDouble = buildVariant("gpu_model_translucent_nocull", RenderPipelines.ENTITY_TRANSLUCENT, false, false, true);
+        RenderPipeline solidCulled = buildVariant("gpu_model_solid", RenderPipelines.ENTITY_SOLID, true, false, false, false);
+        RenderPipeline solidDouble = buildVariant("gpu_model_solid_nocull", RenderPipelines.ENTITY_SOLID, false, false, false, false);
+        RenderPipeline cutoutCulled = buildVariant("gpu_model_cutout", RenderPipelines.ENTITY_CUTOUT_CULL, true, true, false, false);
+        RenderPipeline cutoutDouble = buildVariant("gpu_model_cutout_nocull", RenderPipelines.ENTITY_CUTOUT, false, true, false, false);
+        RenderPipeline emissiveCulled = buildVariant("gpu_model_emissive", RenderPipelines.ENTITY_TRANSLUCENT_CULL, true, false, false, true);
+        RenderPipeline emissiveDouble = buildVariant("gpu_model_emissive_nocull", RenderPipelines.ENTITY_TRANSLUCENT, false, false, false, true);
+        RenderPipeline transCulled = buildVariant("gpu_model_translucent", RenderPipelines.ENTITY_TRANSLUCENT_CULL, true, false, true, false);
+        RenderPipeline transDouble = buildVariant("gpu_model_translucent_nocull", RenderPipelines.ENTITY_TRANSLUCENT, false, false, true, false);
 
         registerPipeline.accept(solidCulled);
         registerPipeline.accept(solidDouble);
         registerPipeline.accept(cutoutCulled);
         registerPipeline.accept(cutoutDouble);
+        registerPipeline.accept(emissiveCulled);
+        registerPipeline.accept(emissiveDouble);
         registerPipeline.accept(transCulled);
         registerPipeline.accept(transDouble);
 
@@ -135,6 +146,8 @@ public final class RenderpearlGpuModelBackend implements GpuModelRenderBackend {
         doubleSidedPipelines.put(GpuMaterialMode.SOLID, solidDouble);
         culledPipelines.put(GpuMaterialMode.CUTOUT, cutoutCulled);
         doubleSidedPipelines.put(GpuMaterialMode.CUTOUT, cutoutDouble);
+        culledPipelines.put(GpuMaterialMode.EMISSIVE, emissiveCulled);
+        doubleSidedPipelines.put(GpuMaterialMode.EMISSIVE, emissiveDouble);
         culledPipelines.put(GpuMaterialMode.TRANSLUCENT, transCulled);
         doubleSidedPipelines.put(GpuMaterialMode.TRANSLUCENT, transDouble);
 
@@ -147,7 +160,15 @@ public final class RenderpearlGpuModelBackend implements GpuModelRenderBackend {
     }
 
     private RenderPipeline buildVariant(String name, RenderPipeline template, boolean cull,
-                                        boolean cutout, boolean translucent) {
+                                        boolean cutout, boolean translucent, boolean emissive) {
+        ColorTargetState colorState;
+        if (emissive) {
+            colorState = new ColorTargetState(BlendFunction.ADDITIVE);
+        } else if (translucent) {
+            colorState = new ColorTargetState(BlendFunction.TRANSLUCENT);
+        } else {
+            colorState = new ColorTargetState(Optional.empty(), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_COLOR);
+        }
         RenderPipeline.Builder builder = RenderPipeline.builder()
                 .withLocation(BedrockParticles.asResource("pipeline/" + name))
                 .withVertexShader(VERTEX_SHADER)
@@ -156,10 +177,8 @@ public final class RenderpearlGpuModelBackend implements GpuModelRenderBackend {
                 .withVertexBinding(1, INSTANCE_FORMAT)
                 .withPrimitiveTopology(PrimitiveTopology.TRIANGLES)
                 .withCull(cull)
-                .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, !translucent))
-                .withColorTargetState(translucent
-                        ? new ColorTargetState(BlendFunction.TRANSLUCENT)
-                        : new ColorTargetState(Optional.empty(), GpuFormat.RGBA8_UNORM, ColorTargetState.WRITE_COLOR));
+                .withDepthStencilState(new DepthStencilState(CompareOp.GREATER_THAN_OR_EQUAL, !(translucent || emissive)))
+                .withColorTargetState(colorState);
         for (BindGroupLayout layout : template.getBindGroupLayouts()) {
             builder.withBindGroupLayout(layout);
         }
@@ -235,6 +254,108 @@ public final class RenderpearlGpuModelBackend implements GpuModelRenderBackend {
     @Override
     public boolean supportsOit() {
         return oitCulled != null && oitDoubleSided != null;
+    }
+
+    @Override
+    public boolean supportsIndirectMultiDraw() {
+        return isAvailable();
+    }
+
+    @Override
+    public boolean drawIndirectMultiBatch(PersistentGeometryBuffer.MergedBuffers mergedGeometry,
+                                          GpuInstanceCompactor.CompactedDrawPayload payload,
+                                          GpuInstanceCompactor.PipelineDrawGroup drawGroup,
+                                          ByteBuffer bonePaletteBuffer) {
+        if (!isAvailable() || mergedGeometry == null || payload == null || drawGroup == null
+                || drawGroup.commandCount() <= 0 || drawGroup.instanceCount() <= 0) {
+            return false;
+        }
+        GpuMaterialMode mode = drawGroup.pipelineGroup().materialMode();
+        if (mode == GpuMaterialMode.OIT_TRANSLUCENT) {
+            return false; // Let caller route OIT batches through dedicated 4-stage Wavelet OIT path
+        }
+        RenderPipeline pipeline = (drawGroup.pipelineGroup().doubleSided() ? doubleSidedPipelines : culledPipelines).get(mode);
+        if (pipeline == null) {
+            return false;
+        }
+        CompiledRenderPipeline compiled = RenderSystem.getCompiledPipelineNullable(pipeline);
+        if (compiled == null) {
+            return false;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        RenderTarget target = mc.gameRenderer.mainRenderTarget();
+        if (target == null || target.getColorTextureView() == null || target.getDepthTextureView() == null) {
+            return false;
+        }
+        Identifier texId = Identifier.tryParse(drawGroup.pipelineGroup().textureId());
+        if (texId == null) {
+            return false;
+        }
+        AbstractTexture texture = mc.getTextureManager().getTexture(texId);
+        if (texture == null || texture.getTextureView() == null) {
+            return false;
+        }
+
+        GpuDevice device = RenderSystem.getDevice();
+        UploadedMergedGeometry uploaded = getOrUploadMergedGeometry(device, mergedGeometry);
+        if (uploaded == null || uploaded.vertexBuffer.isClosed() || uploaded.indexBuffer.isClosed()) {
+            return false;
+        }
+
+        ByteBuffer instanceSliceBytes = payload.instanceByteBuffer().duplicate();
+        int cmdOffsetBytes = drawGroup.commandOffset() * IndirectDrawCommandBuffer.COMMAND_STRIDE_BYTES;
+        int cmdSizeBytes = drawGroup.commandCount() * IndirectDrawCommandBuffer.COMMAND_STRIDE_BYTES;
+        ByteBuffer indirectAll = payload.indirectCommandBytes().duplicate();
+        if (cmdOffsetBytes + cmdSizeBytes > indirectAll.limit()) {
+            return false;
+        }
+        indirectAll.position(cmdOffsetBytes);
+        indirectAll.limit(cmdOffsetBytes + cmdSizeBytes);
+        ByteBuffer indirectBytes = ByteBuffer.allocateDirect(cmdSizeBytes).order(ByteOrder.nativeOrder());
+        indirectBytes.put(indirectAll);
+        indirectBytes.flip();
+
+        ByteBuffer paletteSlice = bonePaletteBuffer != null ? bonePaletteBuffer.duplicate() : identityPalette();
+
+        try {
+            CommandEncoder encoder = device.createCommandEncoder();
+            GpuBufferSlice instanceGpu = encoder.transientMemory()
+                    .uploadGpu(instanceSliceBytes, 16L, GpuBuffer.USAGE_VERTEX);
+            GpuBufferSlice indirectGpu = uploadIndirectCommands(device, encoder, indirectBytes);
+            GpuBufferSlice paletteGpu = uploadBonePalette(device, encoder, paletteSlice);
+            GpuBufferSlice dynamicTransform = RenderSystem.getDynamicUniforms()
+                    .writeTransform(RenderSystem.getModelViewMatrixCopy());
+
+            GpuTextureView overlayView = mc.gameRenderer.overlayTexture().getTextureView();
+            GpuTextureView lightmapView = mc.gameRenderer.lightmap();
+            GpuSampler linearClamp = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR);
+            GpuSampler nearestClamp = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
+
+            try (RenderPass pass = encoder.createRenderPass(
+                    () -> "kbr_gpu_indirect_" + mode.name().toLowerCase(java.util.Locale.ROOT),
+                    target.getColorTextureView(), Optional.empty(),
+                    target.getDepthTextureView(), OptionalDouble.empty())) {
+                pass.setPipeline(compiled);
+                RenderSystem.bindDefaultUniforms(pass);
+                pass.setUniform("DynamicTransforms", dynamicTransform);
+                pass.setUniform("Sampler0", texture.getTextureView(), texture.getSampler());
+                if (overlayView != null) {
+                    pass.setUniform("Sampler1", overlayView, nearestClamp);
+                }
+                if (lightmapView != null) {
+                    pass.setUniform("Sampler2", lightmapView, linearClamp);
+                }
+                pass.setUniform("BonePalette", paletteGpu);
+                pass.setVertexBuffer(0, uploaded.vertexBuffer.slice());
+                pass.setVertexBuffer(1, instanceGpu);
+                pass.setIndexBuffer(uploaded.indexBuffer, IndexType.INT);
+                pass.drawIndexedIndirect(indirectGpu, drawGroup.commandCount());
+            }
+            return true;
+        } catch (RuntimeException exception) {
+            Constants.LOG.warn("Renderpearl Indirect Multi-Draw fell back to per-batch instancing: {}", exception.getMessage());
+            return false;
+        }
     }
 
     @Override
@@ -427,7 +548,9 @@ public final class RenderpearlGpuModelBackend implements GpuModelRenderBackend {
             return current;
         }
         if (current != null) {
-            current.close();
+            OitTargetBundle stale = current;
+            GpuResourceLifecycle.global().deferRelease("renderpearl_oit_targets",
+                    (long) stale.width * stale.height * 32L, stale::close);
         }
         int usage = GpuTexture.USAGE_RENDER_ATTACHMENT
                 | GpuTexture.USAGE_TEXTURE_BINDING
@@ -466,9 +589,59 @@ public final class RenderpearlGpuModelBackend implements GpuModelRenderBackend {
         UploadedMesh created = new UploadedMesh(vb, ib, mesh.indexCount());
         UploadedMesh previous = uploadedMeshes.put(cacheKey, created);
         if (previous != null) {
-            previous.close();
+            GpuResourceLifecycle.global().deferRelease("renderpearl_mesh_" + mesh.meshId(),
+                    (long) mesh.vertexCount() * SkinnedMeshData.VERTEX_STRIDE_BYTES + (long) mesh.indexCount() * 4L,
+                    previous::close);
         }
         return created;
+    }
+
+    private UploadedMergedGeometry getOrUploadMergedGeometry(GpuDevice device,
+                                                             PersistentGeometryBuffer.MergedBuffers merged) {
+        UploadedMergedGeometry current = this.uploadedMergedGeometry;
+        if (current != null && current.generation == merged.generation()
+                && !current.vertexBuffer.isClosed() && !current.indexBuffer.isClosed()) {
+            return current;
+        }
+        GpuBuffer vb = device.createBuffer(() -> "kbr_merged_vb_g" + merged.generation(),
+                GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST, merged.vertexBuffer().duplicate());
+        GpuBuffer ib = device.createBuffer(() -> "kbr_merged_ib_g" + merged.generation(),
+                GpuBuffer.USAGE_INDEX | GpuBuffer.USAGE_COPY_DST, merged.indexBuffer().duplicate());
+        UploadedMergedGeometry created = new UploadedMergedGeometry(merged.generation(), vb, ib);
+        this.uploadedMergedGeometry = created;
+        if (current != null) {
+            UploadedMergedGeometry stale = current;
+            GpuResourceLifecycle.global().deferRelease("renderpearl_merged_geo_g" + stale.generation,
+                    stale.vertexBuffer.size() + stale.indexBuffer.size(), stale::close);
+        }
+        return created;
+    }
+
+    private GpuBufferSlice uploadIndirectCommands(GpuDevice device, CommandEncoder encoder, ByteBuffer commands) {
+        int requiredBytes = Math.max(IndirectDrawCommandBuffer.COMMAND_STRIDE_BYTES, commands.remaining());
+        int slot = indirectCommandRingCursor;
+        indirectCommandRingCursor = (indirectCommandRingCursor + 1) % PALETTE_RING_SIZE;
+
+        GpuBuffer target = indirectCommandRing[slot];
+        if (target == null || target.isClosed() || target.size() < requiredBytes) {
+            if (target != null && !target.isClosed()) {
+                GpuBuffer stale = target;
+                GpuResourceLifecycle.global().deferRelease("renderpearl_indirect_cmd_" + slot, stale.size(), stale::close);
+            }
+            long capacity = 1024L;
+            while (capacity < requiredBytes) {
+                capacity <<= 1;
+            }
+            final int labelSlot = slot;
+            target = device.createBuffer(
+                    () -> "kbr_gpu_indirect_cmd_" + labelSlot,
+                    GpuBuffer.USAGE_INDIRECT_PARAMETERS | GpuBuffer.USAGE_COPY_DST,
+                    capacity);
+            indirectCommandRing[slot] = target;
+        }
+        GpuBufferSlice slice = target.slice(0L, requiredBytes);
+        encoder.writeToBuffer(slice, commands);
+        return slice;
     }
 
     private GpuBufferSlice uploadBonePalette(GpuDevice device, CommandEncoder encoder, ByteBuffer source) {
@@ -520,6 +693,20 @@ public final class RenderpearlGpuModelBackend implements GpuModelRenderBackend {
             }
         }
         bonePaletteRingCursor = 0;
+        for (int i = 0; i < indirectCommandRing.length; i++) {
+            GpuBuffer buf = indirectCommandRing[i];
+            if (buf != null) {
+                if (!buf.isClosed()) {
+                    buf.close();
+                }
+                indirectCommandRing[i] = null;
+            }
+        }
+        indirectCommandRingCursor = 0;
+        if (uploadedMergedGeometry != null) {
+            uploadedMergedGeometry.close();
+            uploadedMergedGeometry = null;
+        }
         if (oitTargets != null) {
             oitTargets.close();
             oitTargets = null;
@@ -539,6 +726,13 @@ public final class RenderpearlGpuModelBackend implements GpuModelRenderBackend {
     }
 
     private record UploadedMesh(GpuBuffer vertexBuffer, GpuBuffer indexBuffer, int indexCount) {
+        void close() {
+            if (!vertexBuffer.isClosed()) vertexBuffer.close();
+            if (!indexBuffer.isClosed()) indexBuffer.close();
+        }
+    }
+
+    private record UploadedMergedGeometry(long generation, GpuBuffer vertexBuffer, GpuBuffer indexBuffer) {
         void close() {
             if (!vertexBuffer.isClosed()) vertexBuffer.close();
             if (!indexBuffer.isClosed()) indexBuffer.close();

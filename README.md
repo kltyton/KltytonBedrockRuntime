@@ -14,16 +14,16 @@ This branch builds the Lite edition. It contains the library APIs listed below a
 
 | Minecraft | Library version | Loader | Java | GeckoLib | Target project |
 | --- | --- | --- | --- | --- | --- |
-| 26.3 | 0.5.0-lite | Fabric | 25 | 5.5.7 | [fabric-26.3](targets/fabric-26.3) |
-| 26.3 | 0.5.0-lite | NeoForge | 25 | 5.5.7 | [neoforge-26.3](targets/neoforge-26.3) |
-| 26.2 | 0.5.0-lite | Fabric | 25 | 5.5.3 | [fabric-26.2](targets/fabric-26.2) |
-| 26.2 | 0.5.0-lite | NeoForge | 25 | 5.5.3 | [neoforge-26.2](targets/neoforge-26.2) |
-| 26.1.2 | 0.5.0-lite | Fabric | 25 | 5.5.2 | [fabric-26.1.2](targets/fabric-26.1.2) |
-| 26.1.2 | 0.5.0-lite | NeoForge | 25 | 5.5.2 | [neoforge-26.1.2](targets/neoforge-26.1.2) |
-| 1.21.1 | 0.5.0-lite | Fabric | 21 | 4.9.2 | [fabric-1.21.1](targets/fabric-1.21.1) |
-| 1.21.1 | 0.5.0-lite | NeoForge | 21 | 4.9.2 | [neoforge-1.21.1](targets/neoforge-1.21.1) |
-| 1.20.1 | 0.5.0-lite | Fabric | 17 | 4.8.4 | [fabric-1.20.1](targets/fabric-1.20.1) |
-| 1.20.1 | 0.5.0-lite | Forge | 17 | 4.8.4 | [forge-1.20.1](targets/forge-1.20.1) |
+| 26.3 | 0.5.1-lite | Fabric | 25 | 5.5.7 | [fabric-26.3](targets/fabric-26.3) |
+| 26.3 | 0.5.1-lite | NeoForge | 25 | 5.5.7 | [neoforge-26.3](targets/neoforge-26.3) |
+| 26.2 | 0.5.1-lite | Fabric | 25 | 5.5.3 | [fabric-26.2](targets/fabric-26.2) |
+| 26.2 | 0.5.1-lite | NeoForge | 25 | 5.5.3 | [neoforge-26.2](targets/neoforge-26.2) |
+| 26.1.2 | 0.5.1-lite | Fabric | 25 | 5.5.2 | [fabric-26.1.2](targets/fabric-26.1.2) |
+| 26.1.2 | 0.5.1-lite | NeoForge | 25 | 5.5.2 | [neoforge-26.1.2](targets/neoforge-26.1.2) |
+| 1.21.1 | 0.5.1-lite | Fabric | 21 | 4.9.2 | [fabric-1.21.1](targets/fabric-1.21.1) |
+| 1.21.1 | 0.5.1-lite | NeoForge | 21 | 4.9.2 | [neoforge-1.21.1](targets/neoforge-1.21.1) |
+| 1.20.1 | 0.5.1-lite | Fabric | 17 | 4.8.4 | [fabric-1.20.1](targets/fabric-1.20.1) |
+| 1.20.1 | 0.5.1-lite | Forge | 17 | 4.8.4 | [forge-1.20.1](targets/forge-1.20.1) |
 
 The GeckoLib column lists the minimum version; later GeckoLib releases for the same Minecraft version are accepted.
 
@@ -43,7 +43,8 @@ All targets share the version-neutral code in `common/src/main` and select Minec
 - **Spatial indexing & tiered evaluation LOD:** dimension-scoped 3D `SpatialHashGrid` broadphase paired with refittable per-entity `ObbBvhTree` narrow-phase pruning, plus distance/visibility/combat-protected `EntityLodScheduler` (`L0_FULL` to `L3_DORMANT`).
 - **Animation state machines, sync groups, IK, constraints, procedural & retargeting:** `StateMachineDefinition`/`StateMachineRuntime` with guarded transitions, interrupts, and `SyncGroupRuntime` marker phase locking; analytical `TwoBoneIkSolver`, multi-bone `FabrikSolver`, `AimIkSolver`, and hinge/swing-twist/parent/copy constraints; `ProceduralPosePipeline` (spring-damper chains, inertia, foot-locking under `ModelConsumer.PROCEDURAL`); and cross-rig `PoseRetargeter`.
 - **Bone Sockets, vanilla navigation & optional XPBD Ragdoll:** runtime `BoneSockets` attaching entities, items, sub-models, and particles to bones or locators; `WalkNodeEvaluator`/`PathNavigation` support for `CompoundShape` ramps and `CARRIES_ENTITIES` moving OBB platforms; and opt-in `RagdollEntity` XPBD bone physics with block/OBB collision, sleep thresholds, and powered hit-reaction blending.
-- **GPU model instancing, GPU skeletal skinning & OIT:** 56-byte interleaved `SkinnedMeshCompiler`, 3x4 `BoneMatrixPaletteBuilder`, and 64-byte `GpuInstanceBatcher` backed natively by 26.3 Renderpearl (Vulkan/GL + Wavelet `OitPipelineSet`), 26.2 Blaze3D (`stepRate=1` + `TEXEL_BUFFER`), and OpenGL 3.2 Core on 26.1.2/1.21.1/1.20.1, with automatic CPU fallback when external shaderpacks (e.g. Iris) are active.
+- **GPU-driven entity rendering, skinning, OIT & `poly_mesh` emissive overlays:** 56-byte interleaved `SkinnedMeshCompiler`, multi-LOD `SkinnedMeshLodGenerator`/`GpuLodSelector`, `GpuFrustumCuller`, reverse-Z/standard-Z `HiZOcclusionCuller`, `GpuInstanceCompactor`, 20-byte `IndirectDrawCommandBuffer`, zero-offset `BonePalettePool`, `PersistentGeometryBuffer`, `MaterialBatchSorter`, frame-fenced `GpuResourceLifecycle`, 3-stage `DecoupledRenderPipeline` (Extraction -> Submission -> Drawing), and automatic `_e.png` fullbright emissive overlay passes for `poly_mesh` models across all 10 targets (26.3 Renderpearl Vulkan/GL + Wavelet OIT + native `drawIndexedIndirect`, 26.2 Blaze3D, and OpenGL 3.2/4.3 on 26.1.2/1.21.1/1.20.1), with automatic CPU fallback when external shaderpacks (e.g. Iris) are active.
+- **Large-scale server animation, physics & advanced runtime:** dirty-bone propagation (`DirtyBoneTracker`), `SharedPoseCache`, compiled SoA tracks (`CompiledAnimationClip`), constant-folded/cached Molang, `BoneDependencyMask`, SAH-adaptive `ObbBvhTree`, `CollisionQueryBatcher`, lag-compensated `PoseHistoryBuffer`, immutable-input `ParallelPoseEvaluator`, `TickBudgetScheduler`, and `ServerClientParityVerifier`; native physics adding 4-point `PersistentContactManifold` with warm starting, `RotationalCcdSolver`, 6-DOF `MovingReferenceFrame`, `ArticulatedCollisionSolver`, `BoneSurfaceVelocity`, `ObbCollisionMaterial`, `DestructibleModelParts`, `DynamicCompoundShape`, `NavigationClearanceCalculator`, multi-island XPBD ragdoll sleep hysteresis, and `HybridCollisionResolver`; advanced animation runtime adding `Inertializer`, `DistanceMatcher`, `StrideWarper`/`OrientationWarper`/`SlopeWarper`, `LayeredAnimationGraph`, `AnimationMontage`/`MontagePlayer`, `PoseCacheNode`, `CompiledAnimationGraph`, hot-reloadable `animation_graphs/*.json` (`AnimationGraphAssetRegistry`), optional pure-visual `GpuAnimationSampler`, and shared `api.interop` / `api.metrics` / `api.capability` contracts.
 - **Bedrock particles and model particles:** load `particle_definitions/*.json` effect definitions, evaluate their Molang expressions through the source-built mochafloats runtime, and render billboard particles or `model_appearance` model particles from vanilla cube models, GeckoLib geometry, or `poly_mesh` meshes.
 
 ## Installation
@@ -54,7 +55,7 @@ The [version and Maven coordinate guide](docs/versions/README.md) lists all ten 
 
 ## Maven coordinates
 
-Version `0.5.0-lite` uses the `com.kltyton` Maven group. The common API module is `kltyton_bedrock_runtime-common-<minecraft>`; each loader module is `kltyton_bedrock_runtime-<loader>-<minecraft>`. The loader artifact is the runtime mod JAR, while the common artifact supplies compile-time API types. For NeoForge 26.3:
+Version `0.5.1-lite` uses the `com.kltyton` Maven group. The common API module is `kltyton_bedrock_runtime-common-<minecraft>`; each loader module is `kltyton_bedrock_runtime-<loader>-<minecraft>`. The loader artifact is the runtime mod JAR, while the common artifact supplies compile-time API types. For NeoForge 26.3:
 
 ```groovy
 repositories {
@@ -68,8 +69,8 @@ repositories {
 }
 
 dependencies {
-    compileOnly 'com.kltyton:kltyton_bedrock_runtime-common-26.3:0.5.0-lite'
-    runtimeOnly 'com.kltyton:kltyton_bedrock_runtime-neoforge-26.3:0.5.0-lite'
+    compileOnly 'com.kltyton:kltyton_bedrock_runtime-common-26.3:0.5.1-lite'
+    runtimeOnly 'com.kltyton:kltyton_bedrock_runtime-neoforge-26.3:0.5.1-lite'
 }
 ```
 

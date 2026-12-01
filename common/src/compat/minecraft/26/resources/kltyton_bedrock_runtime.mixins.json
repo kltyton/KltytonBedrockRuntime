@@ -78,6 +78,7 @@
         "client.particle.BedrockMolangUiEntityMixin$InventoryPreview",
         "client.particle.BedrockMolangUiEntityMixin$GuiPreview",
         "client.geckolib.GeckoPolyMeshRenderMixin",
+        "client.geckolib.GeckoPolyMeshEmissiveMixin",
         "client.geckolib.GeckoGraphCompositionMixin",
         "client.render.EntityRenderDispatcherMixin",
         "client.render.EntityRendererObbCaptureMixin",

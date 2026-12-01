@@ -10,11 +10,14 @@ import java.util.function.Function;
 import java.util.function.Supplier;
 
 import com.kltyton.bedrockruntime.Constants;
+import com.kltyton.bedrockruntime.client.render.gpu.indirect.GpuInstanceCompactor;
+import com.kltyton.bedrockruntime.client.render.gpu.indirect.IndirectDrawCommandBuffer;
 import com.kltyton.bedrockruntime.client.render.gpu.instancing.GpuInstanceBatcher;
 import com.kltyton.bedrockruntime.client.render.gpu.instancing.GpuMaterialMode;
 import com.kltyton.bedrockruntime.client.render.gpu.instancing.GpuModelRenderBackend;
 import com.kltyton.bedrockruntime.client.render.gpu.instancing.InstanceData;
 import com.kltyton.bedrockruntime.client.render.gpu.instancing.InstancedBatchKey;
+import com.kltyton.bedrockruntime.client.render.gpu.memory.PersistentGeometryBuffer;
 import com.kltyton.bedrockruntime.client.render.gpu.skinning.SkinnedMeshData;
 
 import org.joml.Matrix4f;
@@ -25,6 +28,8 @@ import org.lwjgl.opengl.GL15;
 import org.lwjgl.opengl.GL20;
 import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
+import org.lwjgl.opengl.GL40;
+import org.lwjgl.opengl.GL43;
 import org.lwjgl.opengl.GLCapabilities;
 
 /**
@@ -54,6 +59,8 @@ public final class Gl33GpuModelBackend implements GpuModelRenderBackend {
             uniform mat4 uProjection;
             uniform samplerBuffer uBonePalette;
             uniform samplerBuffer uInstanceBuffer;
+            uniform float uFullbright;
+            uniform int uBaseInstance;
 
             out vec2 vUv;
             out vec4 vColor;
@@ -72,7 +79,7 @@ public final class Gl33GpuModelBackend implements GpuModelRenderBackend {
             }
 
             void main() {
-                int instBase = gl_InstanceID * 5;
+                int instBase = (gl_InstanceID + uBaseInstance) * 5;
                 vec4 instMatRow0 = texelFetch(uInstanceBuffer, instBase);
                 vec4 instMatRow1 = texelFetch(uInstanceBuffer, instBase + 1);
                 vec4 instMatRow2 = texelFetch(uInstanceBuffer, instBase + 2);
@@ -103,7 +110,8 @@ public final class Gl33GpuModelBackend implements GpuModelRenderBackend {
                 float skyLight = clamp(instMeta.y / 240.0, 0.0, 1.0);
                 float shade = mix(0.25, 1.0, max(blockLight, skyLight));
                 float dirLight = 0.65 + 0.35 * clamp(dot(vNormal, normalize(vec3(0.2, 1.0, -0.4))) * 0.5 + 0.5, 0.0, 1.0);
-                vColor = vec4(instColor.rgb * shade * dirLight, instColor.a);
+                float lit = mix(shade * dirLight, 1.0, clamp(uFullbright, 0.0, 1.0));
+                vColor = vec4(instColor.rgb * lit, instColor.a);
                 gl_Position = uProjection * uModelView * vec4(instPos, 1.0);
             }
             """;
@@ -141,10 +149,14 @@ public final class Gl33GpuModelBackend implements GpuModelRenderBackend {
     private int uBonePaletteLoc = -1;
     private int uInstanceBufferLoc = -1;
     private int uAlphaCutoffLoc = -1;
+    private int uFullbrightLoc = -1;
+    private int uBaseInstanceLoc = -1;
     private int instanceTbo;
     private int instanceTex;
     private int paletteTbo;
     private int paletteTex;
+    private int indirectCmdBo;
+    private GlMergedMesh mergedMesh;
     private boolean initialized;
     private boolean failed;
 
@@ -186,6 +198,19 @@ public final class Gl33GpuModelBackend implements GpuModelRenderBackend {
     @Override
     public boolean supportsOit() {
         return false;
+    }
+
+    @Override
+    public boolean supportsIndirectMultiDraw() {
+        if (!isAvailable()) {
+            return false;
+        }
+        try {
+            GLCapabilities caps = GL.getCapabilities();
+            return caps != null && caps.OpenGL43 && caps.glMultiDrawElementsIndirect != 0L;
+        } catch (IllegalStateException | UnsatisfiedLinkError ignored) {
+            return false;
+        }
     }
 
     private static boolean hasRequiredCapabilities() {
@@ -249,10 +274,13 @@ public final class Gl33GpuModelBackend implements GpuModelRenderBackend {
             this.uBonePaletteLoc = GL20.glGetUniformLocation(prog, "uBonePalette");
             this.uInstanceBufferLoc = GL20.glGetUniformLocation(prog, "uInstanceBuffer");
             this.uAlphaCutoffLoc = GL20.glGetUniformLocation(prog, "uAlphaCutoff");
+            this.uFullbrightLoc = GL20.glGetUniformLocation(prog, "uFullbright");
+            this.uBaseInstanceLoc = GL20.glGetUniformLocation(prog, "uBaseInstance");
             this.instanceTbo = GL15.glGenBuffers();
             this.instanceTex = GL11.glGenTextures();
             this.paletteTbo = GL15.glGenBuffers();
             this.paletteTex = GL11.glGenTextures();
+            this.indirectCmdBo = GL15.glGenBuffers();
             return true;
         } catch (Throwable t) {
             Constants.LOG.warn("OpenGL 3.2 GPU model backend unavailable, falling back to CPU: {}", t.getMessage());
@@ -315,13 +343,20 @@ public final class Gl33GpuModelBackend implements GpuModelRenderBackend {
             GL20.glUniform1i(uBonePaletteLoc, 1);
             GL20.glUniform1i(uInstanceBufferLoc, 2);
             GL20.glUniform1f(uAlphaCutoffLoc, key.materialMode() == GpuMaterialMode.CUTOUT ? 0.1F : 0.0F);
+            GL20.glUniform1f(uFullbrightLoc, key.materialMode() == GpuMaterialMode.EMISSIVE ? 1.0F : 0.0F);
+            GL20.glUniform1i(uBaseInstanceLoc, 0);
 
             if (key.doubleSided()) GL11.glDisable(GL11.GL_CULL_FACE);
             else GL11.glEnable(GL11.GL_CULL_FACE);
 
+            boolean emissive = key.materialMode() == GpuMaterialMode.EMISSIVE;
             boolean translucent = key.materialMode() == GpuMaterialMode.TRANSLUCENT
                     || key.materialMode() == GpuMaterialMode.OIT_TRANSLUCENT;
-            if (translucent) {
+            if (emissive) {
+                GL11.glEnable(GL11.GL_BLEND);
+                GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE);
+                GL11.glDepthMask(false);
+            } else if (translucent) {
                 GL11.glEnable(GL11.GL_BLEND);
                 GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
                 GL11.glDepthMask(false);
@@ -357,6 +392,180 @@ public final class Gl33GpuModelBackend implements GpuModelRenderBackend {
             if (prevBlend) GL11.glEnable(GL11.GL_BLEND); else GL11.glDisable(GL11.GL_BLEND);
             GL11.glDepthMask(prevDepthMask);
         }
+    }
+
+    @Override
+    public boolean drawIndirectMultiBatch(PersistentGeometryBuffer.MergedBuffers mergedGeometry,
+                                          GpuInstanceCompactor.CompactedDrawPayload payload,
+                                          GpuInstanceCompactor.PipelineDrawGroup drawGroup,
+                                          ByteBuffer bonePaletteBuffer) {
+        if (!supportsIndirectMultiDraw() || mergedGeometry == null || payload == null || drawGroup == null
+                || drawGroup.commandCount() <= 0 || drawGroup.instanceCount() <= 0) {
+            return false;
+        }
+        if (!ensureInitialized()) {
+            return false;
+        }
+        Integer texGlId = textureIdResolver.apply(drawGroup.pipelineGroup().textureId());
+        if (texGlId == null || texGlId <= 0) {
+            return false;
+        }
+        Matrix4f mv = modelViewSupplier.get();
+        Matrix4f proj = projectionSupplier.get();
+        if (mv == null || proj == null) {
+            return false;
+        }
+
+        int prevProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
+        int prevVao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
+        int prevArrayBuf = GL11.glGetInteger(GL15.GL_ARRAY_BUFFER_BINDING);
+        int prevActiveTex = GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE);
+        boolean prevCull = GL11.glIsEnabled(GL11.GL_CULL_FACE);
+        boolean prevBlend = GL11.glIsEnabled(GL11.GL_BLEND);
+        boolean prevDepthMask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
+
+        try {
+            GlMergedMesh gm = getOrUploadMergedMesh(mergedGeometry);
+            List<InstanceData> dense = payload.denseInstances();
+            ByteBuffer instBuf = ByteBuffer.allocateDirect(dense.size() * INSTANCE_STRIDE_BYTES)
+                    .order(ByteOrder.nativeOrder());
+            for (int i = 0; i < dense.size(); i++) {
+                writeInstanceTexels(dense.get(i), instBuf);
+            }
+            instBuf.flip();
+            GL15.glBindBuffer(GL31.GL_TEXTURE_BUFFER, instanceTbo);
+            GL15.glBufferData(GL31.GL_TEXTURE_BUFFER, instBuf, GL15.GL_STREAM_DRAW);
+
+            ByteBuffer palette = bonePaletteBuffer != null ? bonePaletteBuffer.duplicate() : identityPalette();
+            GL15.glBindBuffer(GL31.GL_TEXTURE_BUFFER, paletteTbo);
+            GL15.glBufferData(GL31.GL_TEXTURE_BUFFER, palette, GL15.GL_STREAM_DRAW);
+
+            GL20.glUseProgram(programId);
+            matScratch.clear();
+            mv.get(matScratch);
+            GL20.glUniformMatrix4fv(uModelViewLoc, false, matScratch);
+            matScratch.clear();
+            proj.get(matScratch);
+            GL20.glUniformMatrix4fv(uProjectionLoc, false, matScratch);
+            GL20.glUniform1i(uSampler0Loc, 0);
+            GL20.glUniform1i(uBonePaletteLoc, 1);
+            GL20.glUniform1i(uInstanceBufferLoc, 2);
+
+            GpuMaterialMode mode = drawGroup.pipelineGroup().materialMode();
+            GL20.glUniform1f(uAlphaCutoffLoc, mode == GpuMaterialMode.CUTOUT ? 0.1F : 0.0F);
+            GL20.glUniform1f(uFullbrightLoc, mode == GpuMaterialMode.EMISSIVE ? 1.0F : 0.0F);
+
+            if (drawGroup.pipelineGroup().doubleSided()) GL11.glDisable(GL11.GL_CULL_FACE);
+            else GL11.glEnable(GL11.GL_CULL_FACE);
+
+            if (mode == GpuMaterialMode.EMISSIVE) {
+                GL11.glEnable(GL11.GL_BLEND);
+                GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE);
+                GL11.glDepthMask(false);
+            } else if (mode == GpuMaterialMode.TRANSLUCENT || mode == GpuMaterialMode.OIT_TRANSLUCENT) {
+                GL11.glEnable(GL11.GL_BLEND);
+                GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
+                GL11.glDepthMask(false);
+            } else {
+                GL11.glDisable(GL11.GL_BLEND);
+                GL11.glDepthMask(true);
+            }
+
+            GL13.glActiveTexture(GL13.GL_TEXTURE0);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, texGlId);
+
+            GL13.glActiveTexture(GL13.GL_TEXTURE1);
+            GL11.glBindTexture(GL31.GL_TEXTURE_BUFFER, paletteTex);
+            GL31.glTexBuffer(GL31.GL_TEXTURE_BUFFER, GL30.GL_RGBA32F, paletteTbo);
+
+            GL13.glActiveTexture(GL13.GL_TEXTURE2);
+            GL11.glBindTexture(GL31.GL_TEXTURE_BUFFER, instanceTex);
+            GL31.glTexBuffer(GL31.GL_TEXTURE_BUFFER, GL30.GL_RGBA32F, instanceTbo);
+
+            GL30.glBindVertexArray(gm.vao);
+            // Upload indirect command buffer for GL 4.3 MultiDrawElementsIndirect
+            ByteBuffer allCmds = payload.indirectCommandBytes().duplicate();
+            int cmdStartBytes = drawGroup.commandOffset() * IndirectDrawCommandBuffer.COMMAND_STRIDE_BYTES;
+            int cmdBytes = drawGroup.commandCount() * IndirectDrawCommandBuffer.COMMAND_STRIDE_BYTES;
+            allCmds.position(cmdStartBytes);
+            allCmds.limit(cmdStartBytes + cmdBytes);
+            ByteBuffer slice = ByteBuffer.allocateDirect(cmdBytes).order(ByteOrder.nativeOrder());
+            slice.put(allCmds);
+            slice.flip();
+
+            // Since #version 150 core lacks gl_BaseInstance, issue single-command indirect or per-command baseInstance uniform
+            if (drawGroup.commandCount() == 1) {
+                IndirectDrawCommandBuffer.Command cmd = payload.indirectCommands().get(drawGroup.commandOffset());
+                GL20.glUniform1i(uBaseInstanceLoc, cmd.firstInstance());
+                GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, indirectCmdBo);
+                GL15.glBufferData(GL40.GL_DRAW_INDIRECT_BUFFER, slice, GL15.GL_STREAM_DRAW);
+                GL43.glMultiDrawElementsIndirect(GL11.GL_TRIANGLES, GL11.GL_UNSIGNED_INT, 0L, 1,
+                        IndirectDrawCommandBuffer.COMMAND_STRIDE_BYTES);
+                GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, 0);
+            } else {
+                GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, indirectCmdBo);
+                GL15.glBufferData(GL40.GL_DRAW_INDIRECT_BUFFER, slice, GL15.GL_STREAM_DRAW);
+                for (int i = 0; i < drawGroup.commandCount(); i++) {
+                    IndirectDrawCommandBuffer.Command cmd = payload.indirectCommands().get(drawGroup.commandOffset() + i);
+                    GL20.glUniform1i(uBaseInstanceLoc, cmd.firstInstance());
+                    GL43.glMultiDrawElementsIndirect(GL11.GL_TRIANGLES, GL11.GL_UNSIGNED_INT,
+                            (long) i * IndirectDrawCommandBuffer.COMMAND_STRIDE_BYTES, 1,
+                            IndirectDrawCommandBuffer.COMMAND_STRIDE_BYTES);
+                }
+                GL15.glBindBuffer(GL40.GL_DRAW_INDIRECT_BUFFER, 0);
+            }
+            return true;
+        } catch (RuntimeException exception) {
+            Constants.LOG.warn("OpenGL 4.3 Indirect Multi-Draw fell back: {}", exception.getMessage());
+            return false;
+        } finally {
+            GL30.glBindVertexArray(prevVao);
+            GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, prevArrayBuf);
+            GL15.glBindBuffer(GL31.GL_TEXTURE_BUFFER, 0);
+            GL20.glUseProgram(prevProgram);
+            GL13.glActiveTexture(prevActiveTex);
+            if (prevCull) GL11.glEnable(GL11.GL_CULL_FACE); else GL11.glDisable(GL11.GL_CULL_FACE);
+            if (prevBlend) GL11.glEnable(GL11.GL_BLEND); else GL11.glDisable(GL11.GL_BLEND);
+            GL11.glDepthMask(prevDepthMask);
+        }
+    }
+
+    private GlMergedMesh getOrUploadMergedMesh(PersistentGeometryBuffer.MergedBuffers merged) {
+        if (mergedMesh != null && mergedMesh.generation == merged.generation()) {
+            return mergedMesh;
+        }
+        if (mergedMesh != null) {
+            GL30.glDeleteVertexArrays(mergedMesh.vao);
+            GL15.glDeleteBuffers(mergedMesh.vbo);
+            GL15.glDeleteBuffers(mergedMesh.ebo);
+            mergedMesh = null;
+        }
+        int vao = GL30.glGenVertexArrays();
+        int vbo = GL15.glGenBuffers();
+        int ebo = GL15.glGenBuffers();
+
+        GL30.glBindVertexArray(vao);
+        GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, vbo);
+        GL15.glBufferData(GL15.GL_ARRAY_BUFFER, merged.vertexBuffer().duplicate(), GL15.GL_STATIC_DRAW);
+
+        int stride = SkinnedMeshData.VERTEX_STRIDE_BYTES;
+        GL20.glEnableVertexAttribArray(0);
+        GL20.glVertexAttribPointer(0, 3, GL11.GL_FLOAT, false, stride, SkinnedMeshData.OFFSET_POSITION);
+        GL20.glEnableVertexAttribArray(1);
+        GL20.glVertexAttribPointer(1, 3, GL11.GL_FLOAT, false, stride, SkinnedMeshData.OFFSET_NORMAL);
+        GL20.glEnableVertexAttribArray(2);
+        GL20.glVertexAttribPointer(2, 2, GL11.GL_FLOAT, false, stride, SkinnedMeshData.OFFSET_UV0);
+        GL20.glEnableVertexAttribArray(3);
+        GL30.glVertexAttribIPointer(3, 4, GL11.GL_UNSIGNED_SHORT, stride, SkinnedMeshData.OFFSET_BONE_INDICES);
+        GL20.glEnableVertexAttribArray(4);
+        GL20.glVertexAttribPointer(4, 4, GL11.GL_FLOAT, false, stride, SkinnedMeshData.OFFSET_BONE_WEIGHTS);
+
+        GL15.glBindBuffer(GL15.GL_ELEMENT_ARRAY_BUFFER, ebo);
+        GL15.glBufferData(GL15.GL_ELEMENT_ARRAY_BUFFER, merged.indexBuffer().duplicate(), GL15.GL_STATIC_DRAW);
+        GL30.glBindVertexArray(0);
+
+        mergedMesh = new GlMergedMesh(merged.generation(), vao, vbo, ebo);
+        return mergedMesh;
     }
 
     private static void writeInstanceTexels(InstanceData data, ByteBuffer out) {
@@ -427,6 +636,8 @@ public final class Gl33GpuModelBackend implements GpuModelRenderBackend {
             instanceTex = 0;
             paletteTbo = 0;
             paletteTex = 0;
+            indirectCmdBo = 0;
+            mergedMesh = null;
             initialized = false;
             return;
         }
@@ -441,6 +652,13 @@ public final class Gl33GpuModelBackend implements GpuModelRenderBackend {
         if (instanceTex != 0) { GL11.glDeleteTextures(instanceTex); instanceTex = 0; }
         if (paletteTbo != 0) { GL15.glDeleteBuffers(paletteTbo); paletteTbo = 0; }
         if (paletteTex != 0) { GL11.glDeleteTextures(paletteTex); paletteTex = 0; }
+        if (indirectCmdBo != 0) { GL15.glDeleteBuffers(indirectCmdBo); indirectCmdBo = 0; }
+        if (mergedMesh != null) {
+            GL30.glDeleteVertexArrays(mergedMesh.vao);
+            GL15.glDeleteBuffers(mergedMesh.vbo);
+            GL15.glDeleteBuffers(mergedMesh.ebo);
+            mergedMesh = null;
+        }
         initialized = false;
     }
 
@@ -467,4 +685,5 @@ public final class Gl33GpuModelBackend implements GpuModelRenderBackend {
 
     private record MeshKey(String id, long generation) { }
     private record GlMesh(int vao, int vbo, int ebo, int indexCount) { }
+    private record GlMergedMesh(long generation, int vao, int vbo, int ebo) { }
 }

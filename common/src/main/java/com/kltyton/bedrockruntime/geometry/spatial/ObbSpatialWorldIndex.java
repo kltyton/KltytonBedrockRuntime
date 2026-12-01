@@ -20,14 +20,30 @@ public final class ObbSpatialWorldIndex {
     private static final double DEFAULT_CELL_SIZE = 4.0;
 
     private final double cellSize;
+    private final double maxSahDegradation;
     private final Map<String, DimensionIndex> dimensions = new HashMap<>();
+    private long refitCount;
+    private long adaptiveRebuildCount;
 
     public ObbSpatialWorldIndex() {
-        this(DEFAULT_CELL_SIZE);
+        this(DEFAULT_CELL_SIZE, ObbBvhTree.DEFAULT_MAX_SAH_DEGRADATION);
     }
 
     public ObbSpatialWorldIndex(double cellSize) {
+        this(cellSize, ObbBvhTree.DEFAULT_MAX_SAH_DEGRADATION);
+    }
+
+    public ObbSpatialWorldIndex(double cellSize, double maxSahDegradation) {
         this.cellSize = cellSize;
+        this.maxSahDegradation = Math.max(1.05, maxSahDegradation);
+    }
+
+    public synchronized long refitCount() {
+        return refitCount;
+    }
+
+    public synchronized long adaptiveRebuildCount() {
+        return adaptiveRebuildCount;
     }
 
     public synchronized ObbBvhTree upsert(String dimensionId, int entityId, List<ObbGeometry> parts) {
@@ -39,9 +55,22 @@ public final class ObbSpatialWorldIndex {
         }
         DimensionIndex dim = dimensions.computeIfAbsent(dimensionId, ignored -> new DimensionIndex(cellSize));
         ObbBvhTree bvh = dim.bvhs.get(entityId);
-        if (bvh == null || !bvh.refit(parts)) {
+        if (bvh == null) {
             bvh = ObbBvhTree.build(parts);
             dim.bvhs.put(entityId, bvh);
+        } else {
+            ObbBvhTree.RefitStatus status = bvh.refitAdaptive(parts, maxSahDegradation);
+            if (status == ObbBvhTree.RefitStatus.REFITTED) {
+                refitCount++;
+                com.kltyton.bedrockruntime.api.metrics.RuntimeMetrics.recordBvhUpdate(false);
+            } else {
+                if (status == ObbBvhTree.RefitStatus.REBUILD_SAH_DEGRADED) {
+                    adaptiveRebuildCount++;
+                    com.kltyton.bedrockruntime.api.metrics.RuntimeMetrics.recordBvhUpdate(true);
+                }
+                bvh = ObbBvhTree.build(parts);
+                dim.bvhs.put(entityId, bvh);
+            }
         }
         dim.grid.upsert(entityId, bvh.rootBounds());
         return bvh;

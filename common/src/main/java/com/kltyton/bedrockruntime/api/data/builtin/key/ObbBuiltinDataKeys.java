@@ -2,6 +2,7 @@ package com.kltyton.bedrockruntime.api.data.builtin.key;
 
 import com.kltyton.bedrockruntime.Constants;
 import com.kltyton.bedrockruntime.api.data.builtin.health.ObbPartHealth;
+import com.kltyton.bedrockruntime.api.data.builtin.material.ObbCollisionMaterial;
 import com.kltyton.bedrockruntime.api.data.key.ObbDataKey;
 import com.kltyton.bedrockruntime.api.data.key.ObbDataRegistry;
 import com.mojang.serialization.Codec;
@@ -28,6 +29,15 @@ public final class ObbBuiltinDataKeys {
             Constants.id("part_health"),
             ObbPartHealth.CODEC,
             () -> new ObbPartHealth(20.0F, 20.0F));
+
+    /**
+     * CN: 每个 OBB 骨骼的物理材质属性（静/动摩擦、反弹系数、表面速度传递与密度，K29）。
+     * EN: Per-bone physical collision material (friction, restitution, surface velocity, density; K29).
+     */
+    public static final ObbDataKey<ObbCollisionMaterial> COLLISION_MATERIAL = ObbDataRegistry.register(
+            Constants.id("collision_material"),
+            ObbCollisionMaterial.CODEC,
+            () -> ObbCollisionMaterial.DEFAULT);
 
     private ObbBuiltinDataKeys() {
     }

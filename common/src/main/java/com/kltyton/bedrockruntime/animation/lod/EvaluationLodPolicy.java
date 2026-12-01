@@ -22,8 +22,23 @@ public record EvaluationLodPolicy(
     }
 
     public EvaluationLodTier classify(double distanceSquared, boolean visible, boolean combatCritical) {
-        if (forceFullInCombat && combatCritical && distanceSquared <= maxEvaluationDistance * maxEvaluationDistance) {
-            return EvaluationLodTier.L0_FULL;
+        return classify(distanceSquared, visible, combatCritical, 1, false);
+    }
+
+    /**
+     * Deepened LOD classifier factoring observer/tracker presence and active gameplay consumers
+     * (such as moving platforms, active combat skill windows, or active socket attachments) (K21).
+     */
+    public EvaluationLodTier classify(double distanceSquared, boolean visible, boolean combatCritical,
+                                      int observerCount, boolean hasActiveConsumer) {
+        if ((forceFullInCombat && combatCritical) || hasActiveConsumer) {
+            if (distanceSquared <= maxEvaluationDistance * maxEvaluationDistance) {
+                return EvaluationLodTier.L0_FULL;
+            }
+            return EvaluationLodTier.L1_INTERPOLATED;
+        }
+        if (observerCount <= 0 && !visible) {
+            return EvaluationLodTier.L3_DORMANT;
         }
         EvaluationLodTier tier;
         if (distanceSquared <= l0MaxDistance * l0MaxDistance) {
@@ -35,7 +50,7 @@ public record EvaluationLodPolicy(
         } else {
             tier = EvaluationLodTier.L3_DORMANT;
         }
-        if (downgradeWhenCulled && !visible && !combatCritical) {
+        if (downgradeWhenCulled && !visible) {
             tier = tier.downgradeOne();
         }
         return tier;

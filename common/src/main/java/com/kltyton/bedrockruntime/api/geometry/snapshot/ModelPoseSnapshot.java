@@ -70,6 +70,10 @@ public final class ModelPoseSnapshot {
         return value == null ? Optional.empty() : Optional.of(new Matrix4f(value));
     }
 
+    public Map<String, Matrix4f> locatorWorldMatrices() {
+        return copyMatrices(locatorWorldMatrices);
+    }
+
     public Optional<Vec3> locatorWorldPosition(String locatorName) {
         Matrix4f matrix = locatorWorldMatrices.get(locatorName);
         if (matrix == null) {

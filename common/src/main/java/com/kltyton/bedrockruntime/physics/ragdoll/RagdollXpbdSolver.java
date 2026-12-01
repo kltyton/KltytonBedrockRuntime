@@ -1,33 +1,112 @@
 package com.kltyton.bedrockruntime.physics.ragdoll;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 
 /**
- * Extended Position Based Dynamics (XPBD) articulated rigid-body ragdoll solver.
+ * Extended Position Based Dynamics (XPBD) articulated rigid-body ragdoll solver (K33).
  *
- * <p>Solves ball-socket/hinge anchor constraints, swing-twist angular limits, optional PD powered
- * pose tracking (for partial hit-reaction ragdolls), and world contact planes with friction and
- * automatic sleep detection.</p>
+ * <p>Solves ball-socket/hinge anchor constraints with multi-pass Gauss-Seidel relaxation, swing-twist
+ * angular limits, optional PD powered pose tracking, world contact planes with friction, velocity
+ * stability clamping, and per-island sleep/wake hysteresis.</p>
  */
 public final class RagdollXpbdSolver {
     private static final float SLEEP_LINEAR_SQ = 0.015F * 0.015F;
     private static final float SLEEP_ANGULAR_SQ = 0.04F * 0.04F;
+    private static final float WAKE_LINEAR_SQ = 0.045F * 0.045F;
+    private static final float WAKE_ANGULAR_SQ = 0.10F * 0.10F;
     private static final int SLEEP_TICKS_REQUIRED = 25;
+    private static final float MAX_LINEAR_SPEED = 40.0F;
+    private static final float MAX_ANGULAR_SPEED = 30.0F;
+    private static final int CONSTRAINT_RELAXATION_PASSES = 2;
 
     private final RagdollDefinition definition;
     private final Map<String, RagdollBody> bodies = new LinkedHashMap<>();
+    private final List<List<RagdollBody>> islands = new ArrayList<>();
+    private final Map<String, Integer> bodyToIsland = new HashMap<>();
 
     public RagdollXpbdSolver(RagdollDefinition definition) {
         this.definition = Objects.requireNonNull(definition, "definition");
         for (RagdollDefinition.BodySpec spec : definition.bodies().values()) {
             bodies.put(spec.boneName(), new RagdollBody(spec));
+        }
+        buildIslands();
+    }
+
+    private void buildIslands() {
+        Map<String, List<String>> adj = new HashMap<>();
+        for (String name : bodies.keySet()) {
+            adj.put(name, new ArrayList<>());
+        }
+        for (RagdollDefinition.JointSpec joint : definition.joints()) {
+            List<String> pAdj = adj.get(joint.parentBone());
+            List<String> cAdj = adj.get(joint.childBone());
+            if (pAdj != null && cAdj != null) {
+                pAdj.add(joint.childBone());
+                cAdj.add(joint.parentBone());
+            }
+        }
+        Set<String> visited = new HashSet<>();
+        for (String start : bodies.keySet()) {
+            if (!visited.add(start)) {
+                continue;
+            }
+            int islandId = islands.size();
+            List<RagdollBody> members = new ArrayList<>();
+            ArrayDeque<String> queue = new ArrayDeque<>();
+            queue.add(start);
+            while (!queue.isEmpty()) {
+                String cur = queue.removeFirst();
+                RagdollBody b = bodies.get(cur);
+                if (b != null) {
+                    members.add(b);
+                    bodyToIsland.put(cur, islandId);
+                }
+                for (String next : adj.getOrDefault(cur, List.of())) {
+                    if (visited.add(next)) {
+                        queue.addLast(next);
+                    }
+                }
+            }
+            islands.add(List.copyOf(members));
+        }
+    }
+
+    public int islandCount() {
+        return islands.size();
+    }
+
+    public boolean isIslandSleeping(int islandIndex) {
+        if (islandIndex < 0 || islandIndex >= islands.size()) {
+            return true;
+        }
+        for (RagdollBody body : islands.get(islandIndex)) {
+            if (!body.kinematic && !body.sleeping) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public void wakeIsland(String boneName) {
+        Integer islandId = bodyToIsland.get(boneName);
+        if (islandId == null) {
+            return;
+        }
+        for (RagdollBody body : islands.get(islandId)) {
+            body.wake();
         }
     }
 
@@ -61,7 +140,7 @@ public final class RagdollXpbdSolver {
     public void applyImpulse(String boneName, Vector3f impulse, Vector3f worldPoint) {
         RagdollBody target = bodies.get(boneName);
         if (target != null) {
-            wakeAll();
+            wakeIsland(boneName);
             target.applyImpulse(impulse, worldPoint);
         }
     }
@@ -77,24 +156,27 @@ public final class RagdollXpbdSolver {
         if (deltaSeconds <= 0.0 || isAllSleeping()) {
             return;
         }
+        com.kltyton.bedrockruntime.api.metrics.RuntimeMetrics.recordXpbdStep();
         RagdollCollisionProbe effectiveProbe = probe == null ? RagdollCollisionProbe.NONE : probe;
         int substeps = definition.substeps();
         float h = (float) Math.min(0.1, deltaSeconds) / substeps;
         float invH = 1.0F / Math.max(1.0E-5F, h);
 
         for (int s = 0; s < substeps; s++) {
-            // 1. Predict positions and orientations under gravity.
+            // 1. Predict positions and orientations under gravity (skipping sleeping islands).
             for (RagdollBody body : bodies.values()) {
-                if (body.kinematic) {
+                if (body.kinematic || body.sleeping) {
                     continue;
                 }
                 body.previousPosition.set(body.position);
                 body.previousOrientation.set(body.orientation);
 
                 body.velocity.y += definition.gravity() * h;
+                clampSpeed(body.velocity, MAX_LINEAR_SPEED);
                 body.position.fma(h, body.velocity);
 
                 // Quaternion angular integration: q' = normalize(q + 0.5 * h * (w, 0) * q)
+                clampSpeed(body.angularVelocity, MAX_ANGULAR_SPEED);
                 Quaternionf dq = new Quaternionf(body.angularVelocity.x, body.angularVelocity.y, body.angularVelocity.z, 0.0F)
                         .mul(body.orientation);
                 body.orientation.add(dq.x * 0.5F * h, dq.y * 0.5F * h, dq.z * 0.5F * h, dq.w * 0.5F * h).normalize();
@@ -108,20 +190,22 @@ public final class RagdollXpbdSolver {
                 }
             }
 
-            // 2. Solve inter-bone positional and angular joint constraints.
-            for (RagdollDefinition.JointSpec joint : definition.joints()) {
-                RagdollBody parent = bodies.get(joint.parentBone());
-                RagdollBody child = bodies.get(joint.childBone());
-                if (parent == null || child == null) {
-                    continue;
+            // 2. Solve inter-bone positional and angular joint constraints (multi-pass Gauss-Seidel relaxation).
+            for (int pass = 0; pass < CONSTRAINT_RELAXATION_PASSES; pass++) {
+                for (RagdollDefinition.JointSpec joint : definition.joints()) {
+                    RagdollBody parent = bodies.get(joint.parentBone());
+                    RagdollBody child = bodies.get(joint.childBone());
+                    if (parent == null || child == null || (parent.sleeping && child.sleeping)) {
+                        continue;
+                    }
+                    solvePositionalJoint(parent, child, joint, h);
+                    solveAngularJointLimit(parent, child, joint);
                 }
-                solvePositionalJoint(parent, child, joint, h);
-                solveAngularJointLimit(parent, child, joint);
             }
 
             // 3. Solve environment collisions with linear and rotational Coulomb friction.
             for (RagdollBody body : bodies.values()) {
-                if (body.kinematic) {
+                if (body.kinematic || body.sleeping) {
                     continue;
                 }
                 Optional<RagdollCollisionProbe.ContactPlane> hitOpt =
@@ -142,9 +226,9 @@ public final class RagdollXpbdSolver {
                 }
             }
 
-            // 4. Derive velocities and apply damping.
+            // 4. Derive velocities, clamp outliers, and apply damping.
             for (RagdollBody body : bodies.values()) {
-                if (body.kinematic) {
+                if (body.kinematic || body.sleeping) {
                     continue;
                 }
                 body.velocity.set(body.position).sub(body.previousPosition).mul(invH);
@@ -159,25 +243,65 @@ public final class RagdollXpbdSolver {
                 float angDamp = Math.max(0.0F, 1.0F - body.spec().angularDamping() * h * 15.0F);
                 body.velocity.mul(linDamp);
                 body.angularVelocity.mul(angDamp);
+                clampSpeed(body.velocity, MAX_LINEAR_SPEED);
+                clampSpeed(body.angularVelocity, MAX_ANGULAR_SPEED);
             }
         }
 
-        // 5. Update sleep state per tick.
-        for (RagdollBody body : bodies.values()) {
-            if (body.kinematic) {
-                continue;
+        // 5. Update per-island sleep state with wake/sleep hysteresis (K33).
+        for (List<RagdollBody> island : islands) {
+            boolean allCalm = true;
+            boolean anyExceededWake = false;
+            for (RagdollBody body : island) {
+                if (body.kinematic) {
+                    continue;
+                }
+                float linSq = body.velocity.lengthSquared();
+                float angSq = body.angularVelocity.lengthSquared();
+                if (linSq > SLEEP_LINEAR_SQ || angSq > SLEEP_ANGULAR_SQ) {
+                    allCalm = false;
+                }
+                if (linSq > WAKE_LINEAR_SQ || angSq > WAKE_ANGULAR_SQ) {
+                    anyExceededWake = true;
+                }
             }
-            if (body.velocity.lengthSquared() <= SLEEP_LINEAR_SQ
-                    && body.angularVelocity.lengthSquared() <= SLEEP_ANGULAR_SQ) {
-                body.sleepCounter++;
-                if (body.sleepCounter >= SLEEP_TICKS_REQUIRED) {
-                    body.sleeping = true;
-                    body.velocity.zero();
-                    body.angularVelocity.zero();
+            if (allCalm) {
+                boolean readyToSleep = true;
+                for (RagdollBody body : island) {
+                    if (body.kinematic) continue;
+                    body.sleepCounter++;
+                    if (body.sleepCounter < SLEEP_TICKS_REQUIRED) {
+                        readyToSleep = false;
+                    }
+                }
+                if (readyToSleep) {
+                    for (RagdollBody body : island) {
+                        if (body.kinematic) continue;
+                        body.sleeping = true;
+                        body.velocity.zero();
+                        body.angularVelocity.zero();
+                    }
+                }
+            } else if (anyExceededWake) {
+                for (RagdollBody body : island) {
+                    if (!body.kinematic) {
+                        body.wake();
+                    }
                 }
             } else {
-                body.sleepCounter = 0;
+                for (RagdollBody body : island) {
+                    if (!body.kinematic) {
+                        body.sleepCounter = Math.max(0, body.sleepCounter - 1);
+                    }
+                }
             }
+        }
+    }
+
+    private static void clampSpeed(Vector3f v, float maxSpeed) {
+        float lenSq = v.lengthSquared();
+        if (lenSq > maxSpeed * maxSpeed) {
+            v.mul(maxSpeed / (float) Math.sqrt(lenSq));
         }
     }
 

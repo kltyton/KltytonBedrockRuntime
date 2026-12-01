@@ -19,8 +19,17 @@ import net.minecraft.world.phys.Vec3;
 public final class ObbBvhTree {
     private static final int EMPTY_NODE = -1;
 
+    public static final double DEFAULT_MAX_SAH_DEGRADATION = 1.65;
+
+    public enum RefitStatus {
+        REFITTED,
+        REBUILD_COUNT_MISMATCH,
+        REBUILD_SAH_DEGRADED
+    }
+
     private final int leafCount;
     private final int nodeCount;
+    private final double baselineSahCost;
     private final double[] minX;
     private final double[] minY;
     private final double[] minZ;
@@ -47,6 +56,7 @@ public final class ObbBvhTree {
         this.rightChild = rightChild;
         this.leafPartIndex = leafPartIndex;
         this.leafNodeForPart = leafNodeForPart;
+        this.baselineSahCost = computeSahCost();
     }
 
     public static ObbBvhTree build(List<ObbGeometry> parts) {
@@ -122,6 +132,62 @@ public final class ObbBvhTree {
             maxZ[node] = Math.max(maxZ[left], maxZ[right]);
         }
         return true;
+    }
+
+    /** Computes the normalized Surface Area Heuristic (SAH) traversal cost of this BVH (K16). */
+    public double sahCost() {
+        return computeSahCost();
+    }
+
+    public double baselineSahCost() {
+        return baselineSahCost;
+    }
+
+    public double sahDegradationRatio() {
+        if (baselineSahCost <= 1.0E-9) {
+            return 1.0;
+        }
+        return computeSahCost() / baselineSahCost;
+    }
+
+    /**
+     * Refits all node AABBs in place and checks whether SAH quality degraded past
+     * {@code maxDegradationRatio} (K16).
+     */
+    public RefitStatus refitAdaptive(List<ObbGeometry> parts, double maxDegradationRatio) {
+        if (!refit(parts)) {
+            return RefitStatus.REBUILD_COUNT_MISMATCH;
+        }
+        if (leafCount <= 2) {
+            return RefitStatus.REFITTED;
+        }
+        double threshold = Math.max(1.05, maxDegradationRatio);
+        return sahDegradationRatio() > threshold
+                ? RefitStatus.REBUILD_SAH_DEGRADED
+                : RefitStatus.REFITTED;
+    }
+
+    private double computeSahCost() {
+        if (nodeCount == 0) {
+            return 0.0;
+        }
+        double rootArea = nodeSurfaceArea(0);
+        if (rootArea <= 1.0E-9) {
+            return nodeCount;
+        }
+        double total = 0.0;
+        for (int i = 0; i < nodeCount; i++) {
+            double area = nodeSurfaceArea(i);
+            total += (leftChild[i] == EMPTY_NODE ? 1.0 : 0.5) * (area / rootArea);
+        }
+        return total;
+    }
+
+    private double nodeSurfaceArea(int node) {
+        double dx = Math.max(0.0, maxX[node] - minX[node]);
+        double dy = Math.max(0.0, maxY[node] - minY[node]);
+        double dz = Math.max(0.0, maxZ[node] - minZ[node]);
+        return 2.0 * (dx * dy + dy * dz + dz * dx);
     }
 
     public void queryAabb(AABB query, IntConsumer partIndexConsumer) {

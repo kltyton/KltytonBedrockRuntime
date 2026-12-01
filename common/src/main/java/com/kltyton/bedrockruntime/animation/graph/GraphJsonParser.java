@@ -94,6 +94,9 @@ public final class GraphJsonParser {
                     return parseHermite(id, object, path, allNodes);
                 case "mask":
                     return parseMask(id, object, path, allNodes);
+                case "cache":
+                case "pose_cache":
+                    return parsePoseCache(id, object, path, allNodes);
                 case "velocity_input":
                     return parseVelocityInput(id, object, path);
                 default:
@@ -262,6 +265,23 @@ public final class GraphJsonParser {
         return new GraphDefinition.MaskNode(id, node, (float) weight, names, indices, subtrees);
     }
 
+    private static GraphDefinition.PoseCacheNode parsePoseCache(String id, JsonObject object, String path,
+            JsonObject allNodes) {
+        JsonElement srcElem = present(object, "source");
+        JsonElement nodeElem = present(object, "node");
+        String source;
+        if (srcElem != null) {
+            source = requireString(object, "source", path + ".source");
+            requireReference(allNodes, source, path + ".source");
+        } else if (nodeElem != null) {
+            source = requireString(object, "node", path + ".node");
+            requireReference(allNodes, source, path + ".node");
+        } else {
+            throw new GraphParseException(path + ".source", "is required");
+        }
+        return new GraphDefinition.PoseCacheNode(id, source);
+    }
+
     private static void readVersion(JsonObject root) {
         JsonElement element = present(root, "version");
         if (element == null) {
@@ -347,6 +367,10 @@ public final class GraphJsonParser {
             }
             if (node instanceof GraphDefinition.MaskNode mask) {
                 requireNodeKind(nodes, mask.node(), GraphDefinition.ValueKind.POSE, path + ".node");
+                continue;
+            }
+            if (node instanceof GraphDefinition.PoseCacheNode cache) {
+                requireNodeKind(nodes, cache.source(), GraphDefinition.ValueKind.POSE, path + ".source");
                 continue;
             }
             if (node instanceof GraphDefinition.HermiteNode hermite) {

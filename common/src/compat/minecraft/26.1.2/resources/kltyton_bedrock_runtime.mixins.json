@@ -78,6 +78,7 @@
         "client.particle.BedrockAnimationStateMixin",
         "client.particle.MinecraftPacksMixin",
         "client.geckolib.GeckoPolyMeshRenderMixin",
+        "client.geckolib.GeckoPolyMeshEmissiveMixin",
         "client.geckolib.GeckoGraphCompositionMixin",
         "client.render.EntityRenderDispatcherMixin",
         "client.render.EntityRendererObbCaptureMixin",

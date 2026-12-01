@@ -50,7 +50,12 @@ public final class ServerPoseEvaluator {
     private static final double FIXED_TICK_SECONDS = 0.05;
     private static final Map<UUID, TrackedEntity> TRACKED = new ConcurrentHashMap<>();
     private static final Map<UUID, ModelPoseSnapshot> SNAPSHOTS = new ConcurrentHashMap<>();
+    private static final TickBudgetScheduler TICK_BUDGET = new TickBudgetScheduler();
     private static volatile LodIntervalProvider lodIntervalProvider = EntityLodScheduler::serverEvaluationStep;
+
+    public static TickBudgetScheduler tickBudgetScheduler() {
+        return TICK_BUDGET;
+    }
 
     @FunctionalInterface
     public interface LodIntervalProvider {
@@ -100,6 +105,7 @@ public final class ServerPoseEvaluator {
 
     public static void tick(MinecraftServer server) {
         long serverTick = server.getTickCount();
+        List<TickBudgetScheduler.WorkItem<PendingEval>> pending = new java.util.ArrayList<>();
         for (ServerLevel level : server.getAllLevels()) {
             for (Entity entity : level.getAllEntities()) {
                 if (entity == null || entity.isRemoved() || !(entity instanceof ServerAnimatedEntity animated)) {
@@ -108,8 +114,16 @@ public final class ServerPoseEvaluator {
                 if (!isServerAuthoritative(entity)) {
                     continue;
                 }
-                evaluateEntity(level, entity, animated, serverTick);
+                boolean combatOrConsumer = EntityLodScheduler.isCombatCritical(entity)
+                        || EntityLodScheduler.hasActiveConsumer(entity.getUUID());
+                int priority = combatOrConsumer ? 100 : 10;
+                pending.add(new TickBudgetScheduler.WorkItem<>(
+                        entity.getUUID(), priority, combatOrConsumer, new PendingEval(level, entity, animated)));
             }
+        }
+        if (!pending.isEmpty()) {
+            TICK_BUDGET.executeTick(serverTick, pending,
+                    item -> evaluateEntity(item.level(), item.entity(), item.animated(), serverTick));
         }
         Iterator<Map.Entry<UUID, TrackedEntity>> it = TRACKED.entrySet().iterator();
         while (it.hasNext()) {
@@ -118,8 +132,13 @@ public final class ServerPoseEvaluator {
             if (entity.isRemoved() || entry.getValue().lastSeenServerTick < serverTick - 40L) {
                 it.remove();
                 SNAPSHOTS.remove(entry.getKey());
+                PoseHistoryBuffer.global().remove(entry.getKey());
+                TICK_BUDGET.remove(entry.getKey());
             }
         }
+    }
+
+    private record PendingEval(ServerLevel level, Entity entity, ServerAnimatedEntity animated) {
     }
 
     /** Evaluates one entity immediately on the server (also usable in tests or on-demand queries). */
@@ -248,14 +267,18 @@ public final class ServerPoseEvaluator {
             }
         }
 
-        // 5. Evaluate FK world matrices, locators, velocities, and OBB geometries.
-        ServerWorldPoseBuilder.Result fk = ServerWorldPoseBuilder.evaluate(
-                entity, model, pose, rootWorld, runtime.previousBonePositions(), deltaSeconds);
+        // 5. Evaluate FK world matrices, locators, velocities, and OBB geometries (with dirty-bone & dependency pruning).
+        ServerWorldPoseBuilder.Result fk = ServerWorldPoseBuilder.evaluateIncremental(
+                entity, model, pose, rootWorld, runtime.previousBonePositions(), deltaSeconds,
+                runtime.dirtyBoneTracker(), runtime.dependencyMask());
         List<GeoObbAnimationState> animStates = runtime.animationStates();
         GeoObbAnimationState primaryAnim = animStates.isEmpty() ? GeoObbAnimationState.NONE : animStates.get(0);
 
-        // 6. Push authoritative snapshot into ServerObbStore & spatial index.
-        ServerObbStore.updateFromServer(level, entity, primaryAnim, animStates, fk.obbParts());
+        // 6. Push authoritative snapshot into ServerObbStore, spatial index, and pose history buffer.
+        List<ServerObbStore.ServerObbPart> activeObbParts =
+                com.kltyton.bedrockruntime.server.destruction.DestructibleModelParts.filterActiveParts(
+                        entity.getUUID(), fk.obbParts());
+        ServerObbStore.updateFromServer(level, entity, primaryAnim, animStates, activeObbParts);
         if (entity instanceof GeoBoneHitboxEntity geo) {
             geo.kltyton_bedrock_runtime$geoUpdateAnimationStates(animStates);
         }
@@ -270,6 +293,7 @@ public final class ServerPoseEvaluator {
                 fk.boneWorldVelocities(),
                 ServerObbStore.snapshot(entity).orElse(null));
         SNAPSHOTS.put(entity.getUUID(), snapshot);
+        PoseHistoryBuffer.global().record(snapshot);
 
         // 7. Dispatch authoritative keyframe events using exact post-FK locator/bone positions.
         for (CrossedEvent crossed : crossedEvents) {
@@ -281,6 +305,9 @@ public final class ServerPoseEvaluator {
     public static void clear() {
         TRACKED.clear();
         SNAPSHOTS.clear();
+        PoseHistoryBuffer.global().clear();
+        SharedPoseCache.global().clear();
+        TICK_BUDGET.clear();
     }
 
     private static void dispatchAuthoritativeEvent(ServerLevel level, Entity entity, ServerAnimatedEntity animated,

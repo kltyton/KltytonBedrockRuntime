@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 import com.kltyton.bedrockruntime.Constants;
+import com.kltyton.bedrockruntime.animation.graph.AnimationGraphAssetRegistry;
 import com.kltyton.bedrockruntime.client.particle.runtime.MolangParticleOption;
 import com.kltyton.bedrockruntime.model.registry.ServerBedrockAssetRegistry;
 
@@ -64,9 +65,13 @@ public final class ServerKeyframeEffectCompat implements ServerKeyframeEffectBri
     public void reloadDatapackAssets(ResourceManager resourceManager) {
         Map<String, String> geoJson = new LinkedHashMap<>();
         Map<String, String> animJson = new LinkedHashMap<>();
+        Map<String, String> graphJson = new LinkedHashMap<>();
         loadDirectory(resourceManager, "geo", ".json", geoJson);
         loadDirectory(resourceManager, "animations", ".json", animJson);
+        loadDirectory(resourceManager, "animation_graphs", ".json", graphJson);
         ServerBedrockAssetRegistry.replaceDatapackAssets(geoJson, animJson);
+        AnimationGraphAssetRegistry.replaceServerGraphs(graphJson);
+        SharedPoseCache.global().clear();
     }
 
     private static void loadDirectory(ResourceManager resourceManager, String dir, String suffix, Map<String, String> out) {

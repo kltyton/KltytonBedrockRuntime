@@ -20,10 +20,39 @@ import java.util.concurrent.atomic.AtomicLong;
 /** Immutable geometry and author declarations for a single baked resource revision. */
 public record EnhancedModelData(String resource, long generation, Map<String, TriangleMesh> meshes,
                                 Mode mode, Set<String> staticBones, Set<String> preservedBones, boolean doubleSided,
-                                Map<String, MeshCaptureData> captureData, Optional<GraphDefinition> graph) {
+                                Map<String, MeshCaptureData> captureData, Optional<GraphDefinition> graph,
+                                EmissiveConfig emissive) {
     private static final AtomicLong GENERATIONS = new AtomicLong();
 
     public enum Mode { TREE, BAKED }
+
+    public enum EmissiveBlend { ADDITIVE, TRANSLUCENT }
+
+    /**
+     * Optional emissive overlay configuration for {@code poly_mesh} rendering.
+     *
+     * <p>By default ({@link #DEFAULT}), KBR auto-detects a sibling {@code _e.png} texture alongside the
+     * model's diffuse texture and renders an additive fullbright overlay pass (like vanilla Enderman /
+     * Spider Eyes) when present. Authors may explicitly specify {@code emissive_texture}, disable auto
+     * detection via {@code "emissive": false}, or select {@code "emissive_blend": "translucent"}.</p>
+     */
+    public record EmissiveConfig(boolean autoDetect, String texture, EmissiveBlend blend) {
+        public static final EmissiveConfig DEFAULT = new EmissiveConfig(true, null, EmissiveBlend.ADDITIVE);
+
+        public EmissiveConfig {
+            blend = blend == null ? EmissiveBlend.ADDITIVE : blend;
+            if (texture != null && texture.isBlank()) {
+                texture = null;
+            }
+        }
+    }
+
+    public EnhancedModelData(String resource, long generation, Map<String, TriangleMesh> meshes,
+                             Mode mode, Set<String> staticBones, Set<String> preservedBones, boolean doubleSided,
+                             Map<String, MeshCaptureData> captureData, Optional<GraphDefinition> graph) {
+        this(resource, generation, meshes, mode, staticBones, preservedBones, doubleSided,
+                captureData, graph, EmissiveConfig.DEFAULT);
+    }
 
     public EnhancedModelData {
         meshes = Map.copyOf(meshes);
@@ -31,6 +60,7 @@ public record EnhancedModelData(String resource, long generation, Map<String, Tr
         preservedBones = Set.copyOf(preservedBones);
         captureData = Map.copyOf(captureData);
         graph = java.util.Objects.requireNonNull(graph);
+        emissive = emissive == null ? EmissiveConfig.DEFAULT : emissive;
     }
 
     public static EnhancedModelData parse(String resource, JsonObject json) {
@@ -100,7 +130,24 @@ public record EnhancedModelData(String resource, long generation, Map<String, Tr
         return new EnhancedModelData(resource, GENERATIONS.incrementAndGet(), meshes, mode,
                 staticBones, preserved,
                 options.has("double_sided") && options.get("double_sided").getAsBoolean(), captureData,
-                parseGraph(resource, options));
+                parseGraph(resource, options), parseEmissive(resource, options));
+    }
+
+    private static EmissiveConfig parseEmissive(String resource, JsonObject options) {
+        boolean autoDetect = !options.has("emissive") || options.get("emissive").getAsBoolean();
+        String explicitTexture = options.has("emissive_texture") && !options.get("emissive_texture").isJsonNull()
+                ? options.get("emissive_texture").getAsString().trim()
+                : null;
+        EmissiveBlend blend = EmissiveBlend.ADDITIVE;
+        if (options.has("emissive_blend") && !options.get("emissive_blend").isJsonNull()) {
+            String raw = options.get("emissive_blend").getAsString().trim().toLowerCase(java.util.Locale.ROOT);
+            blend = switch (raw) {
+                case "additive", "eyes" -> EmissiveBlend.ADDITIVE;
+                case "translucent", "alpha" -> EmissiveBlend.TRANSLUCENT;
+                default -> throw new IllegalArgumentException(resource + ": unknown kltyton_bedrock_runtime.emissive_blend '" + raw + "'");
+            };
+        }
+        return new EmissiveConfig(autoDetect, explicitTexture, blend);
     }
 
     private static Optional<GraphDefinition> parseGraph(String resource, JsonObject options) {

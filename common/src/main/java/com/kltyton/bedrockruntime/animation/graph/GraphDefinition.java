@@ -35,7 +35,7 @@ public final class GraphDefinition {
     }
 
     public sealed interface Node permits AnimationNode, Blend1DNode, Blend2DNode, AdditiveNode, MaskNode,
-            BlendNode, HermiteNode, VelocityInputNode {
+            BlendNode, HermiteNode, VelocityInputNode, PoseCacheNode {
         String id();
 
         List<String> references();
@@ -335,6 +335,22 @@ public final class GraphDefinition {
         }
     }
 
+    /**
+     * Explicit Pose Cache node (K43) ensuring a shared subgraph evaluates once per frame and
+     * exposes its cached {@link com.kltyton.bedrockruntime.animation.pose.PoseBuffer} to all downstream consumers.
+     */
+    public record PoseCacheNode(String id, String source) implements Node {
+        public PoseCacheNode {
+            id = GraphDefinition.requireId(id, "node id");
+            source = GraphDefinition.requireId(source, "source");
+        }
+
+        @Override
+        public List<String> references() {
+            return List.of(source);
+        }
+    }
+
     private final Map<String, Node> nodes;
     private final List<Node> nodeList;
     private final String output;
@@ -453,6 +469,10 @@ public final class GraphDefinition {
             }
             if (node instanceof MaskNode mask) {
                 requireNodeKind(nodes, mask.node(), ValueKind.POSE, node.id(), "node");
+                continue;
+            }
+            if (node instanceof PoseCacheNode cache) {
+                requireNodeKind(nodes, cache.source(), ValueKind.POSE, node.id(), "source");
                 continue;
             }
             if (node instanceof HermiteNode hermite) {

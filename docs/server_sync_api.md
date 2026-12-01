@@ -83,13 +83,13 @@ Worst-case event narrow phase is `O(P^2)` for `P` visible registered cubes. Loca
 
 EN: KBR supports two complementary server geometry paths:
 1. **Client-assisted (`BoneHitboxEntity`)**: `ServerObbStore` stores recent client model snapshots and previous bone transforms. `ObbServerGeometry` can raycast and run SAT against those immutable snapshots, and the server validates finite, invertible affine transforms, registered keys, entity tracking, snapshot radius, report budget and contact attributes.
-2. **Server-authoritative (`ServerAnimatedEntity`, `0.5.0-lite`)**: Opted-in entities parse `.geo.json`/`.animation.json` directly on the server through `ServerBedrockAssetRegistry`, evaluate Molang, animation graphs/state machines, IK/constraints, procedural chains, optional XPBD ragdoll physics, and FK bone/locator matrices on server ticks (`ServerPoseEvaluator`), publish unified `ModelPoseSnapshot`s and OBBs into `ServerObbStore`, and fire authoritative skill, sound, particle, and instruction keyframes without requiring any client reporter.
+2. **Server-authoritative (`ServerAnimatedEntity`, `0.5.1-lite`)**: Opted-in entities parse `.geo.json`/`.animation.json` directly on the server through `ServerBedrockAssetRegistry`, evaluate Molang, animation graphs/state machines, IK/constraints, procedural chains, optional XPBD ragdoll physics, and FK bone/locator matrices on server ticks (`ServerPoseEvaluator`), publish unified `ModelPoseSnapshot`s and OBBs into `ServerObbStore`, and fire authoritative skill, sound, particle, and instruction keyframes without requiring any client reporter.
 
 Player attacks, interactions, mob attacks, and projectile hits are correlated only after their vanilla path occurs; Kltyton Bedrock Runtime does not create a second damage call.
 
 CN：KBR 同时支持两条互补的服务端几何路径：
 1. **客户端辅助路径（`BoneHitboxEntity`）**：`ServerObbStore` 保存最近的客户端模型快照和上一帧骨骼变换；`ObbServerGeometry` 可在这些不可变快照上执行射线与 SAT，服务端校验有限且可逆的仿射矩阵、注册键、实体追踪、快照半径、上报预算与接触属性。
-2. **服务端权威路径（`ServerAnimatedEntity`，`0.5.0-lite`）**：显式接入的实体可通过 `ServerBedrockAssetRegistry` 在服务端直接加载 `.geo.json`/`.animation.json`，在服务端 tick（`ServerPoseEvaluator`）上求值 MoLang、动画图/状态机、IK/约束、程序化链、可选 XPBD Ragdoll 物理及 FK 骨骼/Locator 世界矩阵，向 `ServerObbStore` 写入统一 `ModelPoseSnapshot` 与 OBB，并在无需任何客户端上报的前提下派发权威技能、音效、粒子与指令关键帧。
+2. **服务端权威路径（`ServerAnimatedEntity`，`0.5.1-lite`）**：显式接入的实体可通过 `ServerBedrockAssetRegistry` 在服务端直接加载 `.geo.json`/`.animation.json`，在服务端 tick（`ServerPoseEvaluator`）上求值 MoLang、动画图/状态机、IK/约束、程序化链、可选 XPBD Ragdoll 物理及 FK 骨骼/Locator 世界矩阵，向 `ServerObbStore` 写入统一 `ModelPoseSnapshot` 与 OBB，并在无需任何客户端上报的前提下派发权威技能、音效、粒子与指令关键帧。
 
 玩家攻击、交互、Mob 攻击和投射物命中只在对应原版路径完成后关联部位；Kltyton Bedrock Runtime 不会再次调用伤害。
 
@@ -262,7 +262,7 @@ For walkable slopes, the center-foot ray owns the support height. Corner samples
 - When the player has registered body parts, first-person physics can use boxes with vanilla player-model proportions if the renderer did not submit a full player model. Third-person and remote players use the captured animated cubes. / 玩家已注册身体部位且第一人称渲染未提交完整模型时，物理系统可按原版玩家模型比例生成对应部位框。第三人称与远程玩家使用捕获的动画 cube。
 - Vanilla projectiles without traversable model cubes use their current AABB as a synthetic axis-aligned OBB attack source; target bones remain visual-model OBBs. / 无法遍历模型 cube 的原版投射物使用当前 AABB 作为合成轴对齐攻击 OBB，目标骨骼仍为视觉模型 OBB。
 
-## `0.5.0-lite` Server Runtime Extensions / `0.5.0-lite` 服务端扩展能力
+## `0.5.1-lite` Server Runtime Extensions / `0.5.1-lite` 服务端扩展能力
 
 ### Server-Authoritative Skeletal Evaluation & Keyframes / 服务端权威骨骼求值与关键帧
 

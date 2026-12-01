@@ -14,7 +14,10 @@ import com.kltyton.bedrockruntime.internal.mochafloats.parser.ast.AccessExpressi
 import com.kltyton.bedrockruntime.internal.mochafloats.parser.ast.BinaryExpression;
 import com.kltyton.bedrockruntime.internal.mochafloats.parser.ast.CallExpression;
 import com.kltyton.bedrockruntime.internal.mochafloats.parser.ast.Expression;
+import com.kltyton.bedrockruntime.internal.mochafloats.parser.ast.FloatExpression;
 import com.kltyton.bedrockruntime.internal.mochafloats.parser.ast.IdentifierExpression;
+import com.kltyton.bedrockruntime.internal.mochafloats.parser.ast.TernaryConditionalExpression;
+import com.kltyton.bedrockruntime.internal.mochafloats.parser.ast.UnaryExpression;
 import com.kltyton.bedrockruntime.internal.mochafloats.runtime.ContextualScope;
 import com.kltyton.bedrockruntime.internal.mochafloats.runtime.ExecutionContext;
 import com.kltyton.bedrockruntime.internal.mochafloats.runtime.ExpressionInterpreter;
@@ -38,19 +41,26 @@ public final class BedrockMolangExpression {
     private final String source;
     private final List<Expression> expressions;
     private final boolean complex;
+    private final FastNode fastNode;
+
+    @FunctionalInterface
+    private interface FastNode {
+        double eval(BedrockMolangContext ctx);
+    }
 
     private BedrockMolangExpression(boolean constant, double constantValue, String source,
-                                    List<Expression> expressions, boolean complex) {
+                                    List<Expression> expressions, boolean complex, FastNode fastNode) {
         this.constant = constant;
         this.constantValue = constantValue;
         this.source = source;
         this.expressions = expressions;
         this.complex = complex;
+        this.fastNode = fastNode;
     }
 
     public static BedrockMolangExpression constant(double value) {
         double safe = Double.isFinite(value) ? value : 0.0;
-        return new BedrockMolangExpression(true, safe, Double.toString(safe), List.of(), false);
+        return new BedrockMolangExpression(true, safe, Double.toString(safe), List.of(), false, null);
     }
 
     public static BedrockMolangExpression compile(String source) {
@@ -67,18 +77,34 @@ public final class BedrockMolangExpression {
         } catch (NumberFormatException ignored) {
             // Expression contains Molang syntax.
         }
+        return MolangExpressionCache.getOrCompile(trimmed, BedrockMolangExpression::compileUncached);
+    }
+
+    private static BedrockMolangExpression compileUncached(String trimmed) {
         String lower = lowercaseOutsideQuotes(trimmed);
         List<Expression> parsed;
         try {
             parsed = List.copyOf(MolangParser.parseAll(lower, DIALECT));
         } catch (IOException exception) {
-            throw new UncheckedIOException("Failed to parse Bedrock Molang expression: " + source, exception);
+            throw new UncheckedIOException("Failed to parse Bedrock Molang expression: " + trimmed, exception);
         }
         if (parsed.isEmpty()) {
             return ZERO;
         }
         boolean isComplex = parsed.size() > 1 || lower.contains("return ");
-        return new BedrockMolangExpression(false, 0.0, trimmed, parsed, isComplex);
+        if (!isComplex && parsed.size() == 1) {
+            Expression root = parsed.get(0);
+            Double folded = tryFoldConstant(root);
+            if (folded != null) {
+                double safe = Double.isFinite(folded) ? folded : 0.0;
+                return new BedrockMolangExpression(true, safe, trimmed, List.of(), false, null);
+            }
+            FastNode fast = compileFastNode(root);
+            if (fast != null) {
+                return new BedrockMolangExpression(false, 0.0, trimmed, parsed, false, fast);
+            }
+        }
+        return new BedrockMolangExpression(false, 0.0, trimmed, parsed, isComplex, null);
     }
 
     public boolean isConstant() {
@@ -97,6 +123,10 @@ public final class BedrockMolangExpression {
         if (constant) {
             return constantValue;
         }
+        if (fastNode != null) {
+            double v = fastNode.eval(context == null ? EMPTY_CONTEXT : context);
+            return Double.isFinite(v) ? v : 0.0;
+        }
         BedrockMolangContext effective = context == null ? new BedrockMolangContext() : context;
         AnimationMolangScope scope = new AnimationMolangScope();
         ExpressionInterpreter<BedrockMolangContext> interpreter = new ExpressionInterpreter<>(effective, scope);
@@ -106,6 +136,251 @@ public final class BedrockMolangExpression {
         }
         double number = value.getAsNumber();
         return Double.isFinite(number) ? number : 0.0;
+    }
+
+    private static final BedrockMolangContext EMPTY_CONTEXT = new BedrockMolangContext();
+
+    private static Double tryFoldConstant(Expression expr) {
+        if (expr instanceof FloatExpression f) {
+            return (double) f.value();
+        }
+        if (expr instanceof IdentifierExpression id) {
+            String lower = id.name().toLowerCase(Locale.ROOT);
+            if ("true".equals(lower)) return 1.0;
+            if ("false".equals(lower)) return 0.0;
+            return null;
+        }
+        if (expr instanceof AccessExpression access) {
+            String path = AnimationMolangScope.extractPath(access);
+            if (path != null && "math.pi".equals(AnimationMolangScope.canonicalNamespace(path))) {
+                return Math.PI;
+            }
+            return null;
+        }
+        if (expr instanceof UnaryExpression unary) {
+            Double inner = tryFoldConstant(unary.expression());
+            if (inner == null) return null;
+            return switch (unary.op()) {
+                case ARITHMETICAL_NEGATION -> -inner;
+                case LOGICAL_NEGATION -> inner == 0.0 ? 1.0 : 0.0;
+                case RETURN -> inner;
+            };
+        }
+        if (expr instanceof BinaryExpression bin) {
+            BinaryExpression.Op op = bin.op();
+            if (op == BinaryExpression.Op.ASSIGN || op == BinaryExpression.Op.ARROW
+                    || op == BinaryExpression.Op.NULL_COALESCE || op == BinaryExpression.Op.CONDITIONAL) {
+                return null;
+            }
+            Double a = tryFoldConstant(bin.left());
+            Double b = tryFoldConstant(bin.right());
+            if (a == null || b == null) return null;
+            return evalBinaryOp(op, a, b);
+        }
+        if (expr instanceof TernaryConditionalExpression tern) {
+            Double cond = tryFoldConstant(tern.condition());
+            if (cond == null) return null;
+            return tryFoldConstant(cond != 0.0 ? tern.trueExpression() : tern.falseExpression());
+        }
+        if (expr instanceof CallExpression call) {
+            String path = AnimationMolangScope.extractPath(call.function());
+            if (path == null) return null;
+            String canonical = AnimationMolangScope.canonicalNamespace(path);
+            if (!canonical.startsWith("math.")) return null;
+            String fn = canonical.substring(5);
+            if ("random".equals(fn) || "random_integer".equals(fn)) {
+                return null;
+            }
+            List<Expression> args = call.arguments();
+            double[] vals = new double[args.size()];
+            for (int i = 0; i < args.size(); i++) {
+                Double v = tryFoldConstant(args.get(i));
+                if (v == null) return null;
+                vals[i] = v;
+            }
+            return evalPureMath(fn, vals);
+        }
+        return null;
+    }
+
+    private static FastNode compileFastNode(Expression expr) {
+        Double folded = tryFoldConstant(expr);
+        if (folded != null) {
+            final double c = Double.isFinite(folded) ? folded : 0.0;
+            return ctx -> c;
+        }
+        if (expr instanceof AccessExpression access) {
+            String path = AnimationMolangScope.extractPath(access);
+            if (path == null) return null;
+            String canonical = AnimationMolangScope.canonicalNamespace(path);
+            if (canonical.startsWith("query.")) {
+                return ctx -> ctx.query(canonical);
+            }
+            if (canonical.startsWith("variable.")) {
+                return ctx -> ctx.variable(canonical);
+            }
+            if (canonical.startsWith("temp.")) {
+                return ctx -> ctx.temporary(canonical);
+            }
+            return null;
+        }
+        if (expr instanceof UnaryExpression unary) {
+            FastNode inner = compileFastNode(unary.expression());
+            if (inner == null) return null;
+            return switch (unary.op()) {
+                case ARITHMETICAL_NEGATION -> ctx -> -inner.eval(ctx);
+                case LOGICAL_NEGATION -> ctx -> inner.eval(ctx) == 0.0 ? 1.0 : 0.0;
+                case RETURN -> inner;
+            };
+        }
+        if (expr instanceof BinaryExpression bin) {
+            BinaryExpression.Op op = bin.op();
+            if (op == BinaryExpression.Op.ASSIGN || op == BinaryExpression.Op.ARROW
+                    || op == BinaryExpression.Op.NULL_COALESCE || op == BinaryExpression.Op.CONDITIONAL) {
+                return null;
+            }
+            FastNode left = compileFastNode(bin.left());
+            FastNode right = compileFastNode(bin.right());
+            if (left == null || right == null) return null;
+            if (op == BinaryExpression.Op.AND) {
+                return ctx -> (left.eval(ctx) != 0.0 && right.eval(ctx) != 0.0) ? 1.0 : 0.0;
+            }
+            if (op == BinaryExpression.Op.OR) {
+                return ctx -> (left.eval(ctx) != 0.0 || right.eval(ctx) != 0.0) ? 1.0 : 0.0;
+            }
+            return ctx -> evalBinaryOp(op, left.eval(ctx), right.eval(ctx));
+        }
+        if (expr instanceof TernaryConditionalExpression tern) {
+            FastNode cond = compileFastNode(tern.condition());
+            FastNode tNode = compileFastNode(tern.trueExpression());
+            FastNode fNode = compileFastNode(tern.falseExpression());
+            if (cond == null || tNode == null || fNode == null) return null;
+            return ctx -> cond.eval(ctx) != 0.0 ? tNode.eval(ctx) : fNode.eval(ctx);
+        }
+        if (expr instanceof CallExpression call) {
+            String path = AnimationMolangScope.extractPath(call.function());
+            if (path == null) return null;
+            String canonical = AnimationMolangScope.canonicalNamespace(path);
+            if (canonical.startsWith("query.")) {
+                return ctx -> ctx.query(canonical);
+            }
+            if (!canonical.startsWith("math.")) return null;
+            String fn = canonical.substring(5);
+            List<Expression> args = call.arguments();
+            FastNode[] argNodes = new FastNode[args.size()];
+            for (int i = 0; i < args.size(); i++) {
+                argNodes[i] = compileFastNode(args.get(i));
+                if (argNodes[i] == null) return null;
+            }
+            if ("random".equals(fn)) {
+                FastNode lo = argNodes.length > 0 ? argNodes[0] : c -> 0.0;
+                FastNode hi = argNodes.length > 1 ? argNodes[1] : c -> 1.0;
+                return ctx -> {
+                    double a = lo.eval(ctx);
+                    double b = hi.eval(ctx);
+                    return a + ctx.random().nextDouble() * (b - a);
+                };
+            }
+            if ("random_integer".equals(fn)) {
+                FastNode lo = argNodes.length > 0 ? argNodes[0] : c -> 0.0;
+                FastNode hi = argNodes.length > 1 ? argNodes[1] : c -> 1.0;
+                return ctx -> {
+                    double a = lo.eval(ctx);
+                    double b = hi.eval(ctx);
+                    int min = (int) Math.ceil(Math.min(a, b));
+                    int max = (int) Math.floor(Math.max(a, b));
+                    return max < min ? min : min + ctx.random().nextInt(max - min + 1);
+                };
+            }
+            if (argNodes.length == 1) {
+                FastNode a0 = argNodes[0];
+                return switch (fn) {
+                    case "sin" -> ctx -> Math.sin(Math.toRadians(a0.eval(ctx)));
+                    case "cos" -> ctx -> Math.cos(Math.toRadians(a0.eval(ctx)));
+                    case "tan" -> ctx -> Math.tan(Math.toRadians(a0.eval(ctx)));
+                    case "abs" -> ctx -> Math.abs(a0.eval(ctx));
+                    case "floor" -> ctx -> Math.floor(a0.eval(ctx));
+                    case "ceil" -> ctx -> Math.ceil(a0.eval(ctx));
+                    case "sqrt" -> ctx -> { double v = a0.eval(ctx); return v <= 0.0 ? 0.0 : Math.sqrt(v); };
+                    default -> ctx -> evalPureMath(fn, new double[] { a0.eval(ctx) });
+                };
+            }
+            return ctx -> {
+                double[] vals = new double[argNodes.length];
+                for (int i = 0; i < argNodes.length; i++) {
+                    vals[i] = argNodes[i].eval(ctx);
+                }
+                return evalPureMath(fn, vals);
+            };
+        }
+        return null;
+    }
+
+    private static double evalBinaryOp(BinaryExpression.Op op, double a, double b) {
+        return switch (op) {
+            case ADD -> a + b;
+            case SUB -> a - b;
+            case MUL -> a * b;
+            case DIV -> b == 0.0 ? 0.0 : a / b;
+            case MOD -> b == 0.0 ? a : a % b;
+            case POW -> Math.pow(a, b);
+            case EQ -> Math.abs(a - b) <= 1.0E-6 ? 1.0 : 0.0;
+            case NEQ -> Math.abs(a - b) > 1.0E-6 ? 1.0 : 0.0;
+            case LT -> a < b ? 1.0 : 0.0;
+            case LTE -> a <= b ? 1.0 : 0.0;
+            case GT -> a > b ? 1.0 : 0.0;
+            case GTE -> a >= b ? 1.0 : 0.0;
+            case AND -> (a != 0.0 && b != 0.0) ? 1.0 : 0.0;
+            case OR -> (a != 0.0 || b != 0.0) ? 1.0 : 0.0;
+            default -> 0.0;
+        };
+    }
+
+    private static double evalPureMath(String fn, double[] v) {
+        double a0 = v.length > 0 ? v[0] : 0.0;
+        double a1 = v.length > 1 ? v[1] : 0.0;
+        double a2 = v.length > 2 ? v[2] : 0.0;
+        return switch (fn) {
+            case "abs" -> Math.abs(a0);
+            case "sin" -> Math.sin(Math.toRadians(a0));
+            case "cos" -> Math.cos(Math.toRadians(a0));
+            case "tan" -> Math.tan(Math.toRadians(a0));
+            case "asin" -> Math.toDegrees(Math.asin(Math.max(-1.0, Math.min(1.0, a0))));
+            case "acos" -> Math.toDegrees(Math.acos(Math.max(-1.0, Math.min(1.0, a0))));
+            case "atan" -> Math.toDegrees(Math.atan(a0));
+            case "atan2" -> Math.toDegrees(Math.atan2(a0, a1));
+            case "floor" -> Math.floor(a0);
+            case "ceil" -> Math.ceil(a0);
+            case "round" -> Math.rint(a0);
+            case "trunc" -> a0 < 0.0 ? Math.ceil(a0) : Math.floor(a0);
+            case "sqrt" -> a0 <= 0.0 ? 0.0 : Math.sqrt(a0);
+            case "pow" -> Math.pow(a0, a1);
+            case "exp" -> Math.exp(a0);
+            case "ln" -> a0 <= 0.0 ? 0.0 : Math.log(a0);
+            case "mod" -> a1 == 0.0 ? 0.0 : a0 % a1;
+            case "min" -> Math.min(a0, a1);
+            case "max" -> Math.max(a0, a1);
+            case "clamp" -> Math.max(a1, Math.min(a2, a0));
+            case "lerp" -> a0 + (a1 - a0) * a2;
+            case "lerprotate" -> {
+                double diff = ((a1 - a0 + 180.0) % 360.0 + 360.0) % 360.0 - 180.0;
+                yield a0 + diff * a2;
+            }
+            case "hermite_blend" -> {
+                double t = Math.max(0.0, Math.min(1.0, a0));
+                yield 3.0 * t * t - 2.0 * t * t * t;
+            }
+            case "sign" -> Math.signum(a0);
+            case "copy_sign" -> Math.copySign(a0, a1);
+            case "min_angle" -> {
+                double angle = a0 % 360.0;
+                if (angle >= 180.0) angle -= 360.0;
+                if (angle < -180.0) angle += 360.0;
+                yield angle;
+            }
+            case "pi" -> Math.PI;
+            default -> 0.0;
+        };
     }
 
     private static String lowercaseOutsideQuotes(String input) {
